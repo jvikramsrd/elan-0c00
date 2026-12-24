@@ -1,5 +1,9 @@
 # Getting an `elanmoc2` fingerprint sensor working on Linux
 
+> This guide is for the existing C driver. It can take a reply left over from an
+> interrupted scan for a match; see the security note in the
+> [README](../README.md). The drivers in [`elanmoc2/`](../elanmoc2/README.md) do not.
+
 For anyone whose laptop has an ELAN reader in the **`elanmoc2`** family:
 
 ```
@@ -40,7 +44,7 @@ device and this guide will not help.
 | PID | evidence |
 |---|---|
 | `0c4c` | the driver's development target; the author has this part |
-| `0c00` | **enroll and verify unproven.** Framing confirmed on real hardware, but `finger_info` (`ff 12`) is rejected on every slot and `get_fw_ver` replies without frame magic. See [`PROTOCOL.md`](PROTOCOL.md). |
+| `0c00` | enroll, identify, verify and delete work on real hardware. `finger_info` (`ff 12`) ignores the slot and describes the finger that matched last. See [`PROTOCOL.md`](PROTOCOL.md). |
 | `0c5e` `0c7c` `0c90` | in the ID table; no first-hand results here |
 
 Also true for every PID: `elanmoc2` implements `open`, `close`, `identify`,
@@ -167,17 +171,19 @@ auth      sufficient  pam_fprintd.so
 
 ## Permissions without root
 
-The device node is `root:root 0664`, so libusb needs elevation. To avoid `sudo`,
-install a rule scoped to your PID:
+**Do not give yourself access to the reader.** Earlier versions of this guide
+suggested a udev rule with `TAG+="uaccess"`. With it, any program you run can
+send the reader raw commands and store another finger under your name, which then
+unlocks your account and `sudo`. `fprintd` runs as root and does not need it.
+
+If you added the rule, remove it and restart:
 
 ```sh
-echo 'SUBSYSTEM=="usb", ATTR{idVendor}=="04f3", ATTR{idProduct}=="0c00", TAG+="uaccess"' \
-  | sudo tee /etc/udev/rules.d/70-elan-fp.rules
-sudo udevadm control --reload && sudo udevadm trigger
+sudo rm /etc/udev/rules.d/70-elan-fp.rules
 ```
 
-`uaccess` grants access to the locally logged-in user only. Replace `0c00` with
-your PID. Not needed for `fprintd`, which runs as root.
+If a program you do not trust may have run in the meantime, delete your
+fingerprints with `fprintd-delete "$USER"` and enroll again.
 
 ## Rollback
 

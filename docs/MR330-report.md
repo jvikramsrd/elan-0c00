@@ -284,9 +284,9 @@ producing a malformed delete. Two things sank it:
   `ENROLL_GET_ENROLLED_FINGER_INFO` — `print_index` is set from the identify
   reply immediately before. So the delete is built from a well-formed record
   and there is no reason to expect it to fail.
-- The enroll path never issues `check_enroll_collision` (`ff 10`) at all. I had
-  built the chain on that command; tracing the state machine on hardware, it is
-  never sent during enrollment.
+- The enroll path does not issue `check_enroll_collision` (`ff 10`) where I had
+  built the chain on it. It is only sent after the last touch, in
+  `ENROLL_LATE_REENROLL_CHECK`.
 
 For completeness, `ff 10` does answer on this device when issued directly, and
 the second byte may be worth a look independently of any of the above:

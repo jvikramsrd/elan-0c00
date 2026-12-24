@@ -1,5 +1,9 @@
 # ELAN "Match-on-Chip 2" (elanmoc2) USB protocol
 
+> Later findings are in [`elanmoc2/PROTOCOL.md`](../elanmoc2/PROTOCOL.md). Most
+> important for security: on `0c00` the last matched label, an unfinished enroll
+> wait and an unread reply all survive a USB reset.
+
 Sensor family: USB `04f3:0c00`, `0c4c`, `0c5e`, `0c7c`, `0c90`.
 Reference part for this document: **`04f3:0c00`, `ELAN:ARM-M4`, `bcdDevice 2.83`**.
 
@@ -218,7 +222,9 @@ Through the `elanmoc2` C driver on real hardware: 8 enroll stages at roughly
 `ff 01` and `ff 11` are correct as documented for this PID.
 
 The enroll state machine gates on `identify` (`ff 03`), **not** on
-`check_enroll_collision` (`ff 10`) — `ff 10` is never issued during enrollment.
+`check_enroll_collision` (`ff 10`). `ff 10` is sent later, after the last touch
+and before the commit (`ENROLL_LATE_REENROLL_CHECK`); an earlier version of this
+page said that it is never sent.
 When `identify` reports no match, the driver jumps straight to `ENROLL_ENROLL`
 and the broken `finger_info` is never reached.
 

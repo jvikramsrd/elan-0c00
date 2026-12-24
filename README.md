@@ -8,8 +8,21 @@ libfprint does not support:
 04f3:0c00    04f3:0c4c    04f3:0c5e    04f3:0c7c    04f3:0c90
 ```
 
-Contains a Rust userspace driver built on `rusb`, a written protocol spec, and a
-cross-distro install guide for the existing C driver.
+Contains a complete Rust driver in two forms, a Linux kernel driver and a
+libfprint driver ([`elanmoc2/`](elanmoc2/README.md)), a written protocol spec,
+the Rust tools used to investigate the reader, and an install guide for the
+existing C driver.
+
+> **New: [`elanmoc2/`](elanmoc2/README.md)** has the drivers for `0c00`, `0c4c`
+> and `0c5e`, with fprintd, PAM, `sudo` and SELinux support, tests, and a
+> [kernel patch](elanmoc2/kernel/0001-usb-misc-add-ELAN-fingerprint-reader-driver.patch).
+> The protocol is tested on a real `0c00`. The kernel driver has so far only run
+> in a virtual machine with a simulated reader.
+
+> **Security:** the C driver that the install guide builds can take a reply left
+> over from an earlier, interrupted scan for a match. This was reproduced with a
+> simulated reader, with the patches in this repo applied. The drivers in
+> `elanmoc2/` clear such replies and refuse to go on if they cannot.
 
 ## Does this apply to my laptop?
 
@@ -43,7 +56,7 @@ Set expectations first:
 | `0c00` | **enroll + commit CONFIRMED WORKING** on real hardware (8 stages, committed, `fprintd-list` sees the device). Caveat: re-enrolling an already-enrolled finger hits a broken `finger_info` and, unpatched, wipes the sensor — see `patches/` |
 | `0c5e` `0c7c` `0c90` | listed in the driver; no first-hand results here |
 
-On every PID, `elanmoc2` has no `list` and no `delete` — individual prints
+On every PID, the C driver `elanmoc2` has no `list` and no `delete` — individual prints
 cannot be enumerated or removed, only wiped wholesale.
 
 ## Why this repo exists
@@ -97,7 +110,7 @@ Print for finger FP_FINGER_RIGHT_INDEX enrolled
 Two deviations from what the driver expects, both documented in
 [`docs/PROTOCOL.md`](docs/PROTOCOL.md) with the reasoning.
 
-## The Rust driver
+## The investigation tools
 
 An independent implementation of the same wire protocol, used to gather the
 evidence above without building all of libfprint.
@@ -118,9 +131,8 @@ sudo ./target/release/probe             # USB descriptors, HID report descriptor
 | `elanctl dump` | Same commands, raw hex, no frame-magic enforcement. Diagnostic. |
 | `elanctl identify` | Waits for a finger, matches on-sensor. Stores nothing. |
 
-It is **not** a replacement for libfprint and cannot be merged into it —
-libfprint is C. For a working fingerprint login, use
-[`docs/INSTALL.md`](docs/INSTALL.md).
+These tools are for investigating the reader and do not give you a fingerprint
+login. For that, use [`elanmoc2/`](elanmoc2/README.md).
 
 ### Safety design
 
@@ -145,7 +157,8 @@ is not a policy this crate enforces — the hardware does not offer it.
 
 | file | contents |
 |---|---|
-| [`docs/INSTALL.md`](docs/INSTALL.md) | Get your reader working. Start here. |
+| [`elanmoc2/README.md`](elanmoc2/README.md) | The new drivers: what they do, how to install, test and remove them, limits. |
+| [`docs/INSTALL.md`](docs/INSTALL.md) | Install guide for the existing C driver. |
 | [`docs/PROTOCOL.md`](docs/PROTOCOL.md) | Wire format, command table, status codes. Every claim tagged `[OBSERVED]` or `[PORTED]`. |
 | [`docs/CONTRIBUTING-UPSTREAM.md`](docs/CONTRIBUTING-UPSTREAM.md) | How to get this device supported upstream, and why the target is libfprint rather than the Linux kernel. |
 | [`docs/MR330-report.md`](docs/MR330-report.md) | Draft report for MR !330, adaptable to your PID. |

@@ -14,6 +14,11 @@ A USB fingerprint driver sent to LKML would be rejected on architecture
 grounds, not on quality. There is no `drivers/usb/fingerprint/` to contribute
 to, and no in-tree fingerprint subsystem that would accept one.
 
+[`elanmoc2/kernel/`](../elanmoc2/kernel) has a kernel driver all the same, as
+it can keep every other program away from the reader and stop it when fprintd
+crashes. It is for people who install it themselves; expect the objection above
+if you send the patch to the kernel's mailing lists.
+
 The upstream that matters is **libfprint**:
 
 - Project: <https://gitlab.freedesktop.org/libfprint/libfprint>
