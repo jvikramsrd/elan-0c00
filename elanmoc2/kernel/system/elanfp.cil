@@ -1,0 +1,8 @@
+; SPDX-License-Identifier: LGPL-2.1-or-later
+; SELinux: /dev/elanfp has a type of its own that, among confined services,
+; only fprintd may use.
+(type elanfp_device_t)
+(roletype object_r elanfp_device_t)
+(typeattributeset device_node (elanfp_device_t))
+(filecon "/dev/elanfp" char (system_u object_r elanfp_device_t ((s0) (s0))))
+(allow fprintd_t elanfp_device_t (chr_file (getattr open read write ioctl lock)))

@@ -1,0 +1,14 @@
+[workspace]
+resolver = "2"
+members = ["crates/core", "crates/ffi", "crates/cli"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.80"
+license = "LGPL-2.1-or-later"
+
+[profile.release]
+lto = true
+codegen-units = 1
+overflow-checks = true

@@ -1,0 +1,14 @@
+[package]
+name = "elanmoc2-ffi"
+description = "C ABI over elanmoc2-core, linked into libfprint"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lib]
+name = "elanmoc2"
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+elanmoc2-core = { path = "../core" }

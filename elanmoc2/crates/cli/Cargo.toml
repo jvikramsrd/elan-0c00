@@ -1,0 +1,10 @@
+[package]
+name = "elanfp"
+description = "Command-line access to ELAN match-on-chip fingerprint readers"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+elanmoc2-core = { path = "../core" }

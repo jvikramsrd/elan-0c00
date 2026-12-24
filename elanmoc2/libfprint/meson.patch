@@ -1,0 +1,96 @@
+--- a/data/autosuspend.hwdb
++++ b/data/autosuspend.hwdb
+@@ -179,6 +179,13 @@
+  ID_AUTOSUSPEND=1
+  ID_PERSIST=0
+ 
++# Supported by libfprint driver elanmoc2
++usb:v04F3p0C00*
++usb:v04F3p0C4C*
++usb:v04F3p0C5E*
++ ID_AUTOSUSPEND=1
++ ID_PERSIST=0
++
+ # Supported by libfprint driver etes603
+ usb:v1C7Ap0603*
+  ID_AUTOSUSPEND=1
+@@ -391,11 +398,8 @@
+ usb:v04E8p730B*
+ usb:v04F2pB61E*
+ usb:v04F3p036B*
+-usb:v04F3p0C00*
+-usb:v04F3p0C4C*
+ usb:v04F3p0C57*
+ usb:v04F3p0C5A*
+-usb:v04F3p0C5E*
+ usb:v04F3p0C60*
+ usb:v04F3p0C6C*
+ usb:v04F3p0C70*
+--- a/libfprint/fprint-list-udev-hwdb.c
++++ b/libfprint/fprint-list-udev-hwdb.c
+@@ -40,11 +40,8 @@
+   { .vid = 0x04e8, .pid = 0x730b },
+   { .vid = 0x04f2, .pid = 0xb61e },
+   { .vid = 0x04f3, .pid = 0x036b },
+-  { .vid = 0x04f3, .pid = 0x0c00 },
+-  { .vid = 0x04f3, .pid = 0x0c4c },
+   { .vid = 0x04f3, .pid = 0x0c57 },
+   { .vid = 0x04f3, .pid = 0x0c5a },
+-  { .vid = 0x04f3, .pid = 0x0c5e },
+   { .vid = 0x04f3, .pid = 0x0c60 },
+   { .vid = 0x04f3, .pid = 0x0c6c },
+   { .vid = 0x04f3, .pid = 0x0c70 },
+--- a/libfprint/meson.build
++++ b/libfprint/meson.build
+@@ -121,6 +121,7 @@
+     'vfs0050' : files('drivers/vfs0050.c'),
+     'elan' : files('drivers/elan.c'),
+     'elanmoc' : files('drivers/elanmoc/elanmoc.c'),
++    'elanmoc2' : files('drivers/elanmoc2/elanmoc2.c'),
+     'elanspi' : files('drivers/elanspi.c'),
+     'nb1010' : files('drivers/nb1010.c'),
+     'virtual_image' : files('drivers/virtual-image.c'),
+@@ -146,6 +147,7 @@
+     'aesx660': files('drivers/aesx660.c'),
+     'aes3k': files('drivers/aes3k.c'),
+     'openssl': files(),
++    'elanmoc2-core': files(),
+     'pixman': files(),
+     'udev': files(),
+     'virtual': files('drivers/virtual-device-listener.c'),
+--- a/meson.build
++++ b/meson.build
+@@ -136,6 +136,7 @@
+     'synaptics': {},
+     'elan': { 'endian_dependent': true },
+     'elanmoc': {},
++    'elanmoc2': { 'helper': ['elanmoc2-core'] },
+     'uru4000': { 'helper': ['openssl'] },
+     'upektc': {},
+     'upeksonly': {},
+@@ -243,6 +244,25 @@
+         endif
+ 
+         optional_deps += openssl_dep
++    elif i == 'elanmoc2-core'
++        cargo = find_program('cargo')
++        elanmoc2_rust = meson.current_source_dir() / 'libfprint/drivers/elanmoc2/rust'
++        elanmoc2_core = custom_target('elanmoc2-core',
++            output: 'libelanmoc2.a',
++            depend_files: files(
++                'libfprint/drivers/elanmoc2/rust/Cargo.lock',
++                'libfprint/drivers/elanmoc2/rust/crates/core/src/lib.rs',
++                'libfprint/drivers/elanmoc2/rust/crates/core/src/proto.rs',
++                'libfprint/drivers/elanmoc2/rust/crates/core/src/session.rs',
++                'libfprint/drivers/elanmoc2/rust/crates/ffi/src/lib.rs',
++            ),
++            command: ['sh', '-c',
++                '"$1" build --quiet --release --offline --locked -p elanmoc2-ffi' +
++                ' --manifest-path "$2/Cargo.toml" --target-dir "$3" &&' +
++                ' cp "$3/release/libelanmoc2.a" "$4"',
++                'sh', cargo, elanmoc2_rust, '@PRIVATE_DIR@', '@OUTPUT@'],
++        )
++        optional_deps += declare_dependency(link_with: elanmoc2_core)
+     elif i == 'udev'
+         install_udev_rules = true
+ 
