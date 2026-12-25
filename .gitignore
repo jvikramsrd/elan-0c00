@@ -1,10 +1,4 @@
-/target
-/work
-/tools/fp-probe
-
-# makepkg working directories and built packages
-/packaging/src
-/packaging/pkg
-/packaging/libfprint
-/packaging/*.pkg.tar.*
-/packaging/*.log
+/build/
+target/
+__pycache__/
+Cargo.lock

@@ -1,7 +1,0 @@
-[package]
-name = "elanmoc2-core"
-description = "Sans-I/O protocol core for ELAN match-on-chip fingerprint readers (04f3:0c00 family)"
-version.workspace = true
-edition.workspace = true
-rust-version.workspace = true
-license.workspace = true
