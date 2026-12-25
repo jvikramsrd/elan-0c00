@@ -10,12 +10,13 @@ same protocol code:
 
 | USB ID | State |
 |---|---|
-| 04f3:0c00 | protocol tested on the reader with `elanfp`; both drivers tested with a simulated reader only |
+| 04f3:0c00 | kernel driver tested on the reader: enroll, verify and `sudo`; libfprint-only driver tested with a simulated reader |
 | 04f3:0c4c | replays a recording of the real device byte for byte; simulated reader |
 | 04f3:0c5e | from published source only |
 
-**The kernel driver has not run on a real reader yet.** It passes all its tests
-in a virtual machine: enroll, verify, PAM and `sudo` with SELinux enforcing.
+**The kernel driver has had one short test on a real `0c00`** (Fedora 45, kernel
+7.3.10): enroll, two matches, two refused fingers and `sudo`. Attacks, crashes
+and unplugging are tested in a virtual machine with a simulated reader.
 
 ## Layout
 

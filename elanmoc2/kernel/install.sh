@@ -23,6 +23,12 @@ strings -a "$library" 2>/dev/null | grep -q /dev/elanfp || grep -q /dev/elanfp "
   exit 1
 }
 
+# SELinux, before the module: DKMS may load it as soon as it is built, and
+# /dev/elanfp gets its type when it appears.
+if selinuxenabled 2>/dev/null; then
+  semodule -i "$here/system/elanfp.cil"
+fi
+
 # Kernel module, built again by DKMS for every new kernel
 source=/usr/src/elanfp-$version
 systemctl stop fprintd.service 2>/dev/null || true
@@ -36,11 +42,6 @@ for file in elanfp.rs code.rs proto.rs session.rs elanfp.h Makefile dkms.conf; d
   install -m 644 "$here/$file" "$source/$file"
 done
 dkms install "elanfp/$version"
-
-# SELinux
-if selinuxenabled 2>/dev/null; then
-  semodule -i "$here/system/elanfp.cil"
-fi
 
 # fprintd
 install -D -m 755 "$library" /usr/local/lib64/elanfp/libfprint-2.so.2.0.0
@@ -60,6 +61,9 @@ modprobe elanfp || {
 }
 udevadm settle || true
 if [ -e /dev/elanfp ]; then
+  if selinuxenabled 2>/dev/null; then
+    restorecon -F /dev/elanfp
+  fi
   echo "Done: /dev/elanfp is ready. Enroll a finger with: fprintd-enroll"
 else
   echo "The driver is loaded, but there is no reader that it supports."

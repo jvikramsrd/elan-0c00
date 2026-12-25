@@ -16,8 +16,9 @@ existing C driver.
 > **New: [`elanmoc2/`](elanmoc2/README.md)** has the drivers for `0c00`, `0c4c`
 > and `0c5e`, with fprintd, PAM, `sudo` and SELinux support, tests, and a
 > [kernel patch](elanmoc2/kernel/0001-usb-misc-add-ELAN-fingerprint-reader-driver.patch).
-> The protocol is tested on a real `0c00`. The kernel driver has so far only run
-> in a virtual machine with a simulated reader.
+> The kernel driver enrolls, verifies and unlocks `sudo` on a real `0c00`, also
+> after restarts and sleep. Attacks and crashes are tested in a virtual machine
+> with a simulated reader.
 
 > **Security:** the C driver that the install guide builds can take a reply left
 > over from an earlier, interrupted scan for a match. This was reproduced with a
