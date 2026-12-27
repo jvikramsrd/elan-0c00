@@ -7,7 +7,7 @@ set -u
 [ "$(id -u)" = 0 ] || { echo "run this with sudo" >&2; exit 1; }
 
 systemctl stop fprintd.service 2>/dev/null
-modprobe -r elanfp 2>/dev/null
+rmmod elanfp 2>/dev/null
 for version in /var/lib/dkms/elanfp/[0-9]*; do
   [ ! -d "$version" ] || dkms remove "elanfp/${version##*/}" --all
 done

@@ -29,30 +29,48 @@ if selinuxenabled 2>/dev/null; then
   semodule -i "$here/system/elanfp.cil"
 fi
 
-# The driver. DKMS builds it again for every new kernel. Older versions go, or
-# DKMS would go on building them too.
+# fprintd, before the driver: DKMS can take minutes, and a restart in the middle
+# must not leave the new driver with an old library.
 systemctl stop fprintd.service 2>/dev/null || true
-modprobe -r elanfp 2>/dev/null || true
-old_in_use=
-[ ! -d /sys/module/elanfp ] || old_in_use=1
-for old in /var/lib/dkms/elanfp/[0-9]*; do
-  [ ! -d "$old" ] || dkms remove "elanfp/${old##*/}" --all >/dev/null
-done
-rm -rf /usr/src/elanfp-[0-9]*
-source=/usr/src/elanfp-$version
-mkdir "$source"
-for file in elanfp.rs code.rs proto.rs session.rs elanfp.h Makefile dkms.conf; do
-  install -m 644 "$here/driver/$file" "$source/$file"
-done
-dkms install "elanfp/$version"
-
-# fprintd
 install -D -m 755 "$library" /usr/local/lib64/elanfp/libfprint-2.so.2.0.0
 install -D -m 644 "$here/system/fprintd.conf" /etc/systemd/system/fprintd.service.d/elanfp.conf
 if selinuxenabled 2>/dev/null; then
   restorecon -RF /usr/local/lib64/elanfp /etc/systemd/system/fprintd.service.d
 fi
 systemctl daemon-reload
+
+# The driver. DKMS builds it again for every new kernel. Older versions go, or
+# DKMS would go on building them too.
+source=/usr/src/elanfp-$version
+files="elanfp.rs code.rs proto.rs session.rs elanfp.h Makefile dkms.conf"
+
+# True if DKMS already has exactly this driver, and no other version of it.
+up_to_date() {
+  [ "$(echo /var/lib/dkms/elanfp/[0-9]*)" = "/var/lib/dkms/elanfp/$version" ] || return 1
+  dkms status "elanfp/$version" -k "$(uname -r)" | grep -q ': installed$' || return 1
+  for file in $files; do
+    cmp -s "$here/driver/$file" "$source/$file" || return 1
+  done
+}
+
+# Not modprobe -r, which needs the file of the module to be there still
+rmmod elanfp 2>/dev/null || true
+old_in_use=
+if up_to_date; then
+  echo "The driver is already up to date."
+else
+  echo "Building the driver. This can take several minutes: don't restart until it says Done."
+  [ ! -d /sys/module/elanfp ] || old_in_use=1
+  for old in /var/lib/dkms/elanfp/[0-9]*; do
+    [ ! -d "$old" ] || dkms remove "elanfp/${old##*/}" --all >/dev/null
+  done
+  rm -rf /usr/src/elanfp-[0-9]*
+  mkdir "$source"
+  for file in $files; do
+    install -m 644 "$here/driver/$file" "$source/$file"
+  done
+  dkms install "elanfp/$version"
+fi
 
 modprobe elanfp || {
   echo "The driver was built but not loaded." >&2

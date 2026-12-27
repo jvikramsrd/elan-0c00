@@ -46,6 +46,8 @@ You need Fedora 45 or newer with its standard kernel.
 - **Adding the first finger erases all fingers stored on an `0c00`**, also those
   from Windows.
 - Your password keeps working.
+- Building the driver can take several minutes. If a restart gets in the way, run
+  `sudo ./install.sh` again.
 - No file of Fedora's own is changed. `sudo ./uninstall.sh` removes everything.
 - The driver is built again by itself for each new kernel.
 - Fedora's login screen after a restart asks for the password only.

@@ -53,10 +53,18 @@ install() {
   LIMIT=150 run "older version" dkms install elanfp/0.0.1
   modprobe elanfp
   LIMIT=150 run "install" /mnt/install.sh /mnt/lib-elanfp.so
+  local version
+  version=$(sed -n 's/^PACKAGE_VERSION="\(.*\)"/\1/p' /mnt/driver/dkms.conf)
   run "only the new version is left" test "$(ls -d /var/lib/dkms/elanfp/[0-9]* /usr/src/elanfp-*)" = \
-    "$(printf '%s\n' /usr/src/elanfp-"$(sed -n 's/^PACKAGE_VERSION="\(.*\)"/\1/p' /mnt/driver/dkms.conf)" \
-      /var/lib/dkms/elanfp/"$(sed -n 's/^PACKAGE_VERSION="\(.*\)"/\1/p' /mnt/driver/dkms.conf)" | sort)"
+    "$(printf '%s\n' "/usr/src/elanfp-$version" "/var/lib/dkms/elanfp/$version" | sort)"
   run "SELinux label" grep -qa elanfp_device_t <(getfattr -n security.selinux --only-values /dev/elanfp 2>/dev/null || stat -c %C /dev/elanfp)
+  LIMIT=30 run "install again, nothing to build" bash -c \
+    '/mnt/install.sh /mnt/lib-elanfp.so | tee /dev/stderr | grep -q "already up to date" && [ -e /dev/elanfp ]'
+  # As after a restart in the middle of an install
+  dkms uninstall "elanfp/$version" -k "$(uname -r)" >/dev/null
+  LIMIT=150 run "install again after an interruption" bash -c \
+    '/mnt/install.sh /mnt/lib-elanfp.so | tee /dev/stderr | grep -q "^Done"'
+  run "the reader is back" test -e /dev/elanfp
   modinfo -F signer elanfp | sed 's/^/driver signed by: /'
   kill $reader
 }
