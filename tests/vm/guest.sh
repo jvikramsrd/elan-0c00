@@ -48,7 +48,7 @@ echo "up for $(cut -d. -f1 /proc/uptime) s"
 
 install() {
   # The reader is there from the start, as in a laptop.
-  python3 -c 'import sensor, time; sensor.Sensor().attach(); time.sleep(600)' &
+  python3 -c 'import sensor, time; sensor.Sensor().attach(); time.sleep(600 * '"$VM_SLOW"')' &
   local reader=$!
   LIMIT=150 run "install" /mnt/install.sh /mnt/lib-elanfp.so
   run "module installed in updates" bash -c "compgen -G '/lib/modules/$(uname -r)/updates/elanfp.ko*' >/dev/null"
