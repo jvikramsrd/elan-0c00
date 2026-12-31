@@ -24,7 +24,7 @@ podman exec "$name" bash -euc "
     systemd systemd-udev dbus-broker polkit sudo util-linux kmod procps-ng passwd authselect \
     selinux-policy-targeted policycoreutils libselinux \
     fprintd fprintd-pam pamtester libfprint python3-gobject \
-    dkms rust gcc make binutils openssl mokutil elfutils-libelf-devel attr \
+    rust gcc make binutils openssl mokutil elfutils-libelf-devel attr \
     $packages >/tmp/dnf.log 2>&1 || { tail -20 /tmp/dnf.log; exit 1; }
   dnf -q clean all
   authselect select local with-fingerprint --force >/dev/null

@@ -47,25 +47,17 @@ install() {
   # The reader is there from the start, as in a laptop.
   python3 -c 'import sensor, time; sensor.Sensor().attach(); time.sleep(600)' &
   local reader=$!
-  # An older version of the driver, which has to make way
-  cp -r /mnt/driver /usr/src/elanfp-0.0.1
-  sed -i 's/^PACKAGE_VERSION=.*/PACKAGE_VERSION="0.0.1"/' /usr/src/elanfp-0.0.1/dkms.conf
-  LIMIT=150 run "older version" dkms install elanfp/0.0.1
-  modprobe elanfp
   LIMIT=150 run "install" /mnt/install.sh /mnt/lib-elanfp.so
-  local version
-  version=$(sed -n 's/^PACKAGE_VERSION="\(.*\)"/\1/p' /mnt/driver/dkms.conf)
-  run "only the new version is left" test "$(ls -d /var/lib/dkms/elanfp/[0-9]* /usr/src/elanfp-*)" = \
-    "$(printf '%s\n' "/usr/src/elanfp-$version" "/var/lib/dkms/elanfp/$version" | sort)"
+  run "module installed in updates" bash -c "compgen -G '/lib/modules/$(uname -r)/updates/elanfp.ko*' >/dev/null"
+  run "UAPI header installed" test -f /usr/local/include/linux/elanfp.h
   run "SELinux label" grep -qa elanfp_device_t <(getfattr -n security.selinux --only-values /dev/elanfp 2>/dev/null || stat -c %C /dev/elanfp)
-  LIMIT=30 run "install again, nothing to build" bash -c \
-    '/mnt/install.sh /mnt/lib-elanfp.so | tee /dev/stderr | grep -q "already up to date" && [ -e /dev/elanfp ]'
-  # As after a restart in the middle of an install
-  dkms uninstall "elanfp/$version" -k "$(uname -r)" >/dev/null
-  LIMIT=150 run "install again after an interruption" bash -c \
+  LIMIT=150 run "reinstall while active" bash -c \
+    '/mnt/install.sh /mnt/lib-elanfp.so | tee /dev/stderr | grep -q "^Done" && [ -e /dev/elanfp ]'
+  run "uninstall" /mnt/uninstall.sh
+  LIMIT=150 run "install again after uninstall" bash -c \
     '/mnt/install.sh /mnt/lib-elanfp.so | tee /dev/stderr | grep -q "^Done"'
   run "the reader is back" test -e /dev/elanfp
-  modinfo -F signer elanfp | sed 's/^/driver signed by: /'
+  modinfo -F signer elanfp 2>/dev/null | sed 's/^/driver signed by: /' || true
   kill $reader
 }
 
@@ -103,8 +95,8 @@ system() {
   run "whole system" python3 guest_test.py system
   journalctl -b --no-pager -o cat -u fprintd | grep -v "^$" | sort | uniq -c | sort -rn | head -20
   run "uninstall" /mnt/uninstall.sh
-  leftovers=$(ls -d /usr/src/elanfp* /usr/local/lib64/elanfp /etc/systemd/system/fprintd.service.d \
-    /var/lib/dkms/elanfp /dev/elanfp 2>/dev/null; semodule -l | grep elanfp; lsmod | grep elanfp;
+  leftovers=$(ls -d /usr/local/include/linux/elanfp.h /usr/local/lib64/elanfp /usr/local/lib/elanfp \
+    /etc/systemd/system/fprintd.service.d /dev/elanfp 2>/dev/null; semodule -l | grep elanfp; lsmod | grep elanfp;
     find /lib/modules -name 'elanfp*')
   run "nothing left behind" test -z "$leftovers"
   echo "$leftovers"

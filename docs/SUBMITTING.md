@@ -90,8 +90,11 @@ Only after a positive answer. Before that:
       that you may give the code away, so the patch here leaves it out.
 - [ ] Say in the mail which parts AI wrote and
       [how you tested them](https://docs.kernel.org/process/generated-content.html).
-- [ ] Reserve the number `0xE7` in `Documentation/userspace-api/ioctl/ioctl-number.rst`.
-      It was free in Linux 7.3.
+- [ ] Reserve the number `0xE7` in `Documentation/userspace-api/ioctl/ioctl-number.rst`
+      (`linux/make-patches.sh` adds this automatically when given a Linux tree;
+      it was free in Linux 7.2/7.3).
+- [ ] Include `Documentation/ABI/testing/dev-elanfp` and `driver/Kconfig`
+      (both generated automatically by `linux/make-patches.sh`).
 - [ ] Build and test on the `usb-next` branch of
       `git.kernel.org/pub/scm/linux/kernel/git/gregkh/usb.git`. The patch here is
       for 7.3.

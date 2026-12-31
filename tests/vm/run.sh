@@ -8,7 +8,7 @@
 #   run.sh DIR LIBFPRINT_SO system
 #   run.sh DIR LIBFPRINT_SO "repeat 0c00 5"  to look for hangs and races
 #
-# DIR holds root.img, a Fedora with the kernel, dkms, fprintd and pamtester,
+# DIR holds root.img, a Fedora with the kernel, fprintd and pamtester,
 # and swap.img; make-root.sh makes both.
 # VM_KERNEL_OPTIONS adds kernel options, for example memory checks:
 # VM_KERNEL_OPTIONS="slab_debug=FZPU page_poison=1 kfence.sample_interval=1"
@@ -35,7 +35,7 @@ boot() { # DISK KERNEL_OPTIONS
 share=$(mktemp -d)
 trap 'rm -rf "$share"' EXIT
 mkdir -p "$share/tests" "$share/lib"
-cp -r "$project"/{driver,system,install.sh,uninstall.sh} "$share/"
+cp -r "$project"/{Makefile,driver,system,install.sh,uninstall.sh} "$share/"
 cp -r "$here"/{guest_test.py,libfprint_test.py,sensor.py,guest.sh,mark-external} "$share/tests/"
 cp "$library" "$share/lib-elanfp.so"
 cp "$library" "$share/lib/libfprint-2.so.2"

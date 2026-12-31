@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: LGPL-2.1+
+
+config USB_ELANFP
+	tristate "ELAN match-on-chip fingerprint reader"
+	depends on RUST && USB = y
+	help
+	  Say Y or M here for the ELAN fingerprint readers with the USB IDs
+	  04f3:0c00 and 04f3:0c4c, which store and compare fingerprints
+	  themselves. The driver runs enroll, identify and delete on the
+	  reader and offers them to root as /dev/elanfp. See
+	  Documentation/ABI/testing/dev-elanfp for the ioctl interface.
+
+	  To compile this driver as a module, choose M here: the module
+	  will be called elanfp.

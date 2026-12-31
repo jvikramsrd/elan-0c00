@@ -2,3 +2,14 @@
 target/
 __pycache__/
 Cargo.lock
+driver/*.o
+driver/*.ko
+driver/*.mod
+driver/*.mod.c
+driver/*.mod.o
+driver/*.rmeta
+driver/Module.symvers
+driver/modules.order
+driver/.*.cmd
+driver/.tmp_versions/
+driver/rust-project.json

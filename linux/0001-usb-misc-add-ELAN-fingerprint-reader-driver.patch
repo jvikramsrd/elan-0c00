@@ -19,16 +19,18 @@ outside, as a fake one could report any match.
 The protocol code does no I/O and has no unsafe code. The USB transfers use
 the C bindings, as there is no safe Rust wrapper for them yet.
 ---
- MAINTAINERS                        |   7 +
- drivers/usb/misc/Kconfig           |  13 +
- drivers/usb/misc/Makefile          |   1 +
- drivers/usb/misc/elanfp/Makefile   |   2 +
- drivers/usb/misc/elanfp/code.rs    |  48 +++
- drivers/usb/misc/elanfp/elanfp.rs  | 631 +++++++++++++++++++++++++++++++++++++
- drivers/usb/misc/elanfp/proto.rs   | 283 +++++++++++++++++
- drivers/usb/misc/elanfp/session.rs | 451 ++++++++++++++++++++++++++
- include/uapi/linux/elanfp.h        |  98 ++++++
- 9 files changed, 1534 insertions(+)
+ Documentation/ABI/testing/dev-elanfp |  43 ++
+ MAINTAINERS                          |   8 +
+ drivers/usb/misc/Kconfig             |  13 +
+ drivers/usb/misc/Makefile            |   1 +
+ drivers/usb/misc/elanfp/Makefile     |   2 +
+ drivers/usb/misc/elanfp/code.rs      |  48 +++
+ drivers/usb/misc/elanfp/elanfp.rs    | 695 +++++++++++++++++++++++++++++++++++++
+ drivers/usb/misc/elanfp/proto.rs     | 290 +++++++++++++++
+ drivers/usb/misc/elanfp/session.rs   | 455 ++++++++++++++++++++++++
+ include/uapi/linux/elanfp.h          |  98 +++++
+ 10 files changed, 1653 insertions(+)
+ create mode 100644 Documentation/ABI/testing/dev-elanfp
  create mode 100644 drivers/usb/misc/elanfp/Makefile
  create mode 100644 drivers/usb/misc/elanfp/code.rs
  create mode 100644 drivers/usb/misc/elanfp/elanfp.rs
@@ -36,11 +38,60 @@ the C bindings, as there is no safe Rust wrapper for them yet.
  create mode 100644 drivers/usb/misc/elanfp/session.rs
  create mode 100644 include/uapi/linux/elanfp.h
 
+diff --git a/Documentation/ABI/testing/dev-elanfp b/Documentation/ABI/testing/dev-elanfp
+new file mode 100644
+index 0000000..e007584
+--- /dev/null
++++ b/Documentation/ABI/testing/dev-elanfp
+@@ -0,0 +1,43 @@
++What:		/dev/elanfp
++Date:		December 2026
++KernelVersion:	7.3
++Contact:	Jyothi Vikrama Simha Reddy Dirisinapu <jvikramsrd@gmail.com>
++Description:
++		Character device for ELAN match-on-chip fingerprint readers
++		(USB IDs 04f3:0c00 and 04f3:0c4c).
++
++		The reader performs template storage and fingerprint matching
++		in hardware. Because reader replies carry no command identifier
++		and an active finger wait outlives the issuing process (and
++		even a USB reset), this driver runs whole operations inside the
++		kernel and prevents raw userspace access to the USB interface.
++
++		Only one process may hold /dev/elanfp open at a time; a second
++		open() returns -EBUSY. Closing the file descriptor (including on
++		process exit or crash) aborts any active operation and stops a
++		pending finger wait.
++
++		The ioctl interface is defined in <linux/elanfp.h> (magic 0xE7):
++
++		ELANFP_IOC_INFO (_IOR(0xE7, 0, struct elanfp_info))
++		  Returns ABI version, USB vendor/product IDs, required
++		  enrollment stages, and capability flags (ELANFP_FLAG_CAN_LIST).
++
++		ELANFP_IOC_START (_IOW(0xE7, 1, struct elanfp_start))
++		  Starts one operation: ELANFP_OP_IDENTIFY, ELANFP_OP_ENROLL,
++		  ELANFP_OP_LIST, ELANFP_OP_DELETE, or ELANFP_OP_CLEAR. Stops
++		  any prior finger wait and drains stale replies before issuing
++		  the first command. Returns -EBUSY if an operation is already
++		  running.
++
++		ELANFP_IOC_NEXT (_IOR(0xE7, 2, struct elanfp_event))
++		  Advances the running operation until the next event
++		  (ELANFP_EVENT_TOUCH, BAD_TOUCH, STAGE, MATCH, NO_MATCH,
++		  PRINT, ENROLLED, DONE, or FAILED). Returns -ECANCELED after
++		  ELANFP_IOC_CANCEL, -ENODEV on unplug, or -ERESTARTSYS if
++		  interrupted by a signal while waiting for a finger.
++
++		ELANFP_IOC_CANCEL (_IO(0xE7, 3))
++		  Requests cancellation of the active operation. May be called
++		  from another thread while ELANFP_IOC_NEXT is blocking.
++Users:		fprintd / libfprint (optional elanmoc2 driver)
 diff --git a/MAINTAINERS b/MAINTAINERS
 index 782389b..8e22164 100644
 --- a/MAINTAINERS
 +++ b/MAINTAINERS
-@@ -9572,6 +9572,13 @@ L:	linux-fbdev@vger.kernel.org
+@@ -9572,6 +9572,14 @@ L:	linux-fbdev@vger.kernel.org
  S:	Maintained
  F:	drivers/video/fbdev/efifb.c
  
@@ -48,6 +99,7 @@ index 782389b..8e22164 100644
 +M:	Jyothi Vikrama Simha Reddy Dirisinapu <jvikramsrd@gmail.com>
 +L:	linux-usb@vger.kernel.org
 +S:	Maintained
++F:	Documentation/ABI/testing/dev-elanfp
 +F:	drivers/usb/misc/elanfp/
 +F:	include/uapi/linux/elanfp.h
 +
@@ -70,8 +122,8 @@ index 91b62ac..ddeffa3 100644
 +	  Say Y or M here for the ELAN fingerprint readers with the USB IDs
 +	  04f3:0c00 and 04f3:0c4c, which store and compare fingerprints
 +	  themselves. The driver runs enroll, identify and delete on the
-+	  reader and offers them to root as /dev/elanfp. It needs a
-+	  libfprint that knows this file.
++	  reader and offers them to root as /dev/elanfp. See
++	  Documentation/ABI/testing/dev-elanfp for the ioctl interface.
 +
 +	  To compile this driver as a module, choose M here: the module
 +	  will be called elanfp.
@@ -86,19 +138,19 @@ index 494ab03..7dc1321 100644
 +obj-$(CONFIG_USB_ELANFP)		+= elanfp/
 diff --git a/drivers/usb/misc/elanfp/Makefile b/drivers/usb/misc/elanfp/Makefile
 new file mode 100644
-index 0000000..5333b54
+index 0000000..b9c1f8a
 --- /dev/null
 +++ b/drivers/usb/misc/elanfp/Makefile
 @@ -0,0 +1,2 @@
-+# SPDX-License-Identifier: GPL-2.0
++# SPDX-License-Identifier: LGPL-2.1+
 +obj-$(CONFIG_USB_ELANFP) += elanfp.o
 diff --git a/drivers/usb/misc/elanfp/code.rs b/drivers/usb/misc/elanfp/code.rs
 new file mode 100644
-index 0000000..c497584
+index 0000000..908eaba
 --- /dev/null
 +++ b/drivers/usb/misc/elanfp/code.rs
 @@ -0,0 +1,48 @@
-+// SPDX-License-Identifier: LGPL-2.1-or-later
++// SPDX-License-Identifier: LGPL-2.1+
 +//! The numbers that stand for events and errors in `elanfp.h`.
 +
 +use crate::proto::{Status, UserId};
@@ -148,11 +200,11 @@ index 0000000..c497584
 +}
 diff --git a/drivers/usb/misc/elanfp/elanfp.rs b/drivers/usb/misc/elanfp/elanfp.rs
 new file mode 100644
-index 0000000..5672cc1
+index 0000000..e607212
 --- /dev/null
 +++ b/drivers/usb/misc/elanfp/elanfp.rs
-@@ -0,0 +1,631 @@
-+// SPDX-License-Identifier: LGPL-2.1-or-later
+@@ -0,0 +1,695 @@
++// SPDX-License-Identifier: LGPL-2.1+
 +//! Kernel driver for ELAN match-on-chip fingerprint readers (04f3:0c00 family).
 +//!
 +//! The driver owns the reader and runs whole operations on it. `/dev/elanfp`
@@ -165,21 +217,48 @@ index 0000000..5672cc1
 +use core::ptr::NonNull;
 +use kernel::{
 +    bindings,
-+    device::{self, Core},
++    device::{
++        self,
++        Core, //
++    },
 +    driver,
 +    fs::File,
-+    ioctl::{_IO, _IOR, _IOW},
-+    miscdevice::{MiscDevice, MiscDeviceOptions, MiscDeviceRegistration},
++    ioctl::{
++        _IO,
++        _IOR,
++        _IOW, //
++    },
++    miscdevice::{
++        MiscDevice,
++        MiscDeviceOptions,
++        MiscDeviceRegistration, //
++    },
 +    new_mutex,
 +    prelude::*,
 +    sync::{
-+        atomic::{Atomic, Relaxed},
-+        Arc, ArcBorrow, Mutex,
++        atomic::{
++            Atomic,
++            Full,
++            Relaxed,
++            Release, //
++        },
++        Arc,
++        ArcBorrow,
++        Mutex, //
 +    },
-+    time::{Instant, Monotonic},
-+    transmute::{AsBytes, FromBytes},
-+    uaccess::{UserPtr, UserSlice},
-+    usb,
++    time::{
++        Instant,
++        Monotonic, //
++    },
++    transmute::{
++        AsBytes,
++        FromBytes, //
++    },
++    uaccess::{
++        UserPtr,
++        UserSlice, //
++    },
++    usb, //
 +};
 +
 +#[allow(unreachable_pub)]
@@ -189,20 +268,34 @@ index 0000000..5672cc1
 +#[allow(dead_code, unreachable_pub)]
 +mod session;
 +
-+use proto::{Request, UserId, Variant, ENROLL_STAGES, EP_FINGER, EP_OUT, EP_REPLY};
-+use session::{Event, Operation, Session};
++use proto::{
++    Request,
++    UserId,
++    Variant,
++    ENROLL_STAGES,
++    EP_FINGER,
++    EP_OUT,
++    EP_REPLY, //
++};
++use session::{
++    Event,
++    Operation,
++    Session, //
++};
 +
 +const VENDOR: u16 = 0x04f3;
 +/// Any reply, rounded up to whole packets.
 +const BUFFER_SIZE: usize = 128;
-+const SEND_TIMEOUT_MS: i32 = 5_000;
++const SEND_TIMEOUT_MS: c_int = 5_000;
 +/// How often a finger wait looks for a signal, a cancel or an unplug.
-+const FINGER_POLL_MS: i32 = 100;
-+const CLEAR_TIMEOUT_MS: i32 = 50;
++const FINGER_POLL_MS: c_int = 100;
++/// How often a reply wait looks for a cancel or an unplug.
++const REPLY_POLL_MS: c_int = 500;
++const CLEAR_TIMEOUT_MS: c_int = 50;
 +const CLEAR_MAX_READS: usize = 8;
 +/// A timeout this late says that the computer was busy, not that the reader
 +/// had nothing to say.
-+const CLEAR_LATE_MS: i64 = 25;
++const CLEAR_LATE_MS: i64 = 50;
 +
 +// The interface to user space. Keep in step with `elanfp.h`.
 +
@@ -237,11 +330,11 @@ index 0000000..5672cc1
 +    id: [u8; MAX_ID],
 +}
 +
-+// SAFETY: these structs have no padding, which would leak kernel memory.
++// SAFETY: These structs have no padding, which would leak kernel memory.
 +unsafe impl AsBytes for Info {}
-+// SAFETY: as above.
++// SAFETY: These structs have no padding, which would leak kernel memory.
 +unsafe impl AsBytes for RawEvent {}
-+// SAFETY: every bit pattern is a valid `Start`.
++// SAFETY: Every bit pattern is a valid `Start`.
 +unsafe impl FromBytes for Start {}
 +
 +const _: () = {
@@ -258,11 +351,17 @@ index 0000000..5672cc1
 +const IOC_CANCEL: u32 = _IO(IOCTL, 3);
 +
 +/// A counted reference to the USB device.
++///
++/// # Invariants
++///
++/// `self.0` points to a valid `struct usb_device` for which this wrapper owns
++/// one reference count acquired via `usb_get_dev` and released on `Drop` via
++/// `usb_put_dev`.
 +struct UsbDevice(NonNull<bindings::usb_device>);
 +
-+// SAFETY: a `struct usb_device` is reference-counted and usable from any thread.
++// SAFETY: A `struct usb_device` is reference-counted and usable from any thread.
 +unsafe impl Send for UsbDevice {}
-+// SAFETY: the USB core does its own locking.
++// SAFETY: The USB core does its own locking.
 +unsafe impl Sync for UsbDevice {}
 +
 +impl UsbDevice {
@@ -273,12 +372,12 @@ index 0000000..5672cc1
 +            .cast::<bindings::usb_interface>()
 +            .cast_mut();
 +        let endpoints = [EP_OUT, EP_REPLY, EP_FINGER, 0];
-+        // SAFETY: the interface is bound to us during probe, and the list of
++        // SAFETY: The interface is bound to us during probe, and the list of
 +        // endpoints ends in 0.
 +        if !unsafe { bindings::usb_check_bulk_endpoints(raw, endpoints.as_ptr()) } {
 +            return Err(ENODEV);
 +        }
-+        // SAFETY: the parent of a bound interface is a valid device.
++        // SAFETY: The parent of a bound interface is a valid device.
 +        let device = unsafe { bindings::usb_get_dev(bindings::interface_to_usbdev(raw)) };
 +        NonNull::new(device).map(Self).ok_or(ENODEV)
 +    }
@@ -291,10 +390,10 @@ index 0000000..5672cc1
 +    /// root, as a hub can lie about its own ports, and a Thunderbolt dock brings
 +    /// a USB controller of its own.
 +    fn is_external(&self) -> bool {
-+        // SAFETY: we hold a reference to the device.
++        // SAFETY: We hold a reference to the device.
 +        let mut device: *const bindings::device = unsafe { &raw const (*self.0.as_ptr()).dev };
 +        while !device.is_null() {
-+            // SAFETY: a registered device holds a reference to its parent, and
++            // SAFETY: A registered device holds a reference to its parent, and
 +            // so do the parents in turn.
 +            let (removable, parent) = unsafe { ((*device).removable, (*device).parent) };
 +            if removable == bindings::device_removable_DEVICE_REMOVABLE {
@@ -311,26 +410,26 @@ index 0000000..5672cc1
 +    /// The caller makes sure that the interface is still bound, see `Reader`.
 +    /// Signals do not cut a transfer short, as a killed program still has to
 +    /// stop the reader. All timeouts are short except the one after a wipe.
-+    fn bulk(&self, endpoint: u8, data: &mut [u8], timeout_ms: i32) -> (Result, usize) {
++    fn bulk(&self, endpoint: u8, data: &mut [u8], timeout_ms: c_int) -> (Result, usize) {
 +        const PIPE_BULK: u32 = 3;
 +        const DIRECTION_IN: u8 = 0x80;
 +
-+        // SAFETY: we hold a reference to the device; its number does not change
++        // SAFETY: We hold a reference to the device; its number does not change
 +        // while an interface is bound.
 +        let number = unsafe { (*self.0.as_ptr()).devnum } as u32;
 +        let pipe = PIPE_BULK << 30
 +            | u32::from(endpoint & 0x0f) << 15
 +            | number << 8
 +            | u32::from(endpoint & DIRECTION_IN);
-+        let mut moved = 0;
-+        // SAFETY: the device is valid, and `data` is heap memory that lives
++        let mut moved: c_int = 0;
++        // SAFETY: The device is valid, and `data` is heap memory that lives
 +        // until the call returns, by when the transfer is over.
 +        let result = unsafe {
 +            bindings::usb_bulk_msg(
 +                self.0.as_ptr(),
 +                pipe,
 +                data.as_mut_ptr().cast(),
-+                data.len() as i32,
++                data.len() as c_int,
 +                &mut moved,
 +                timeout_ms,
 +            )
@@ -350,7 +449,7 @@ index 0000000..5672cc1
 +
 +impl Drop for UsbDevice {
 +    fn drop(&mut self) {
-+        // SAFETY: this gives back the reference taken in `from_interface`.
++        // SAFETY: This gives back the reference taken in `from_interface`.
 +        unsafe { bindings::usb_put_dev(self.0.as_ptr()) };
 +    }
 +}
@@ -427,7 +526,7 @@ index 0000000..5672cc1
 +        state: &mut State,
 +        endpoint: u8,
 +        len: usize,
-+        timeout_ms: i32,
++        timeout_ms: c_int,
 +    ) -> (Result, usize) {
 +        if self.gone.load(Relaxed) {
 +            return (Err(ENODEV), 0);
@@ -497,11 +596,7 @@ index 0000000..5672cc1
 +            return Err(EBUSY);
 +        }
 +        self.cancelled.store(false, Relaxed);
-+        if matches!(operation, Operation::Identify | Operation::Enroll(_)) {
-+            self.stop_wait(&mut state)?;
-+        } else {
-+            self.clear(&mut state, EP_REPLY)?;
-+        }
++        self.stop_wait(&mut state)?;
 +        state.session = Some(Session::new(operation, self.variant));
 +        Ok(())
 +    }
@@ -562,13 +657,23 @@ index 0000000..5672cc1
 +        if request.reply_len == 0 {
 +            return Ok(0);
 +        }
-+        let (result, received) = self.receive(
-+            state,
-+            request.reply_ep,
-+            request.reply_len.into(),
-+            request.timeout_ms as i32,
-+        );
-+        result.map(|()| received)
++        let mut remaining = c_int::try_from(request.timeout_ms).unwrap_or(c_int::MAX);
++        loop {
++            if self.cancelled.load(Relaxed) {
++                return Err(ECANCELED);
++            }
++            let slice = remaining.min(REPLY_POLL_MS);
++            match self.receive(state, request.reply_ep, request.reply_len.into(), slice) {
++                (Ok(()), received) => return Ok(received),
++                (Err(error), received) if error == ETIMEDOUT && received > 0 => {
++                    return Ok(received);
++                }
++                (Err(error), _) if error == ETIMEDOUT && remaining > slice => {
++                    remaining -= slice;
++                }
++                (Err(error), _) => return Err(error),
++            }
++        }
 +    }
 +
 +    /// Waits for the reply to a touch and returns its length.
@@ -619,7 +724,7 @@ index 0000000..5672cc1
 +}
 +
 +kernel::sync::global_lock! {
-+    // SAFETY: initialized in the module initializer, before the driver is
++    // SAFETY: Initialized in the module initializer, before the driver is
 +    // registered.
 +    unsafe(uninit) static READER: Mutex<Option<Arc<Reader>>> = None;
 +}
@@ -630,7 +735,7 @@ index 0000000..5672cc1
 +
 +    fn open(_file: &File, _misc: &MiscDeviceRegistration<Self>) -> Result<Arc<Self>> {
 +        let reader = READER.lock().as_ref().cloned().ok_or(ENODEV)?;
-+        if reader.in_use.xchg(true, kernel::sync::atomic::Full) {
++        if reader.in_use.xchg(true, Full) {
 +            return Err(EBUSY);
 +        }
 +        Ok(reader)
@@ -639,7 +744,7 @@ index 0000000..5672cc1
 +    /// Also called when the program crashes or is killed.
 +    fn release(reader: Arc<Self>, _file: &File) {
 +        reader.end(&mut reader.state.lock());
-+        reader.in_use.store(false, kernel::sync::atomic::Release);
++        reader.in_use.store(false, Release);
 +    }
 +
 +    fn ioctl(reader: ArcBorrow<'_, Self>, _file: &File, cmd: u32, arg: usize) -> Result<isize> {
@@ -662,7 +767,10 @@ index 0000000..5672cc1
 +            }
 +            IOC_NEXT => {
 +                let event = reader.next()?;
-+                user(size_of::<RawEvent>()).writer().write(&event)?;
++                if let Err(err) = user(size_of::<RawEvent>()).writer().write(&event) {
++                    reader.end(&mut reader.state.lock());
++                    return Err(err);
++                }
 +            }
 +            // Does not take the lock, which a waiting `IOC_NEXT` holds.
 +            IOC_CANCEL => reader.cancelled.store(true, Relaxed),
@@ -738,11 +846,19 @@ index 0000000..5672cc1
 +                    dev_warn!(dev, "ignoring a fingerprint reader on an outside port\n");
 +                    return Err(ENODEV);
 +                }
-+                let reader = Published::new(Reader::new(device, product)?)?;
-+                dev_info!(dev, "ELAN fingerprint reader {:04x}:{:04x}\n", VENDOR, product);
-+                reader
++                Published::new(Reader::new(device, product)?)?
 +            },
 +            _misc <- MiscDeviceRegistration::register(MiscDeviceOptions { name: c"elanfp" }),
++        })
++        .pin_chain(move |this| {
++            let dev: &device::Device<Core<'_>> = interface.as_ref();
++            dev_info!(
++                dev,
++                "ELAN fingerprint reader {:04x}:{:04x}\n",
++                VENDOR,
++                this.reader.0.product
++            );
++            Ok(())
 +        })
 +    }
 +
@@ -759,7 +875,7 @@ index 0000000..5672cc1
 +
 +impl kernel::InPlaceModule for ElanFpModule {
 +    fn init(module: &'static ThisModule) -> impl PinInit<Self, Error> {
-+        // SAFETY: called exactly once, before anything can use the lock.
++        // SAFETY: Called exactly once, before anything can use the lock.
 +        unsafe { READER.init() };
 +        try_pin_init!(Self {
 +            _driver <- driver::Registration::new(
@@ -785,11 +901,11 @@ index 0000000..5672cc1
 +}
 diff --git a/drivers/usb/misc/elanfp/proto.rs b/drivers/usb/misc/elanfp/proto.rs
 new file mode 100644
-index 0000000..5f98e6e
+index 0000000..561ba8b
 --- /dev/null
 +++ b/drivers/usb/misc/elanfp/proto.rs
-@@ -0,0 +1,283 @@
-+// SPDX-License-Identifier: LGPL-2.1-or-later
+@@ -0,0 +1,290 @@
++// SPDX-License-Identifier: LGPL-2.1+
 +//! Wire format: command encoding and reply decoding.
 +//!
 +//! Commands go out on bulk endpoint 0x01. Replies come back on 0x83, except
@@ -875,6 +991,12 @@ index 0000000..5f98e6e
 +        let bytes = &bytes[..bytes.len().min(variant.max_user_id())];
 +        // The chip pads with NULs; padding is not part of the ID.
 +        let len = bytes.iter().rposition(|&b| b != 0).map_or(0, |i| i + 1);
++        // A full slot of 0xff is indistinguishable from a deleted slot in slot_info.
++        let len = if len == variant.max_user_id() && bytes.iter().all(|&b| b == 0xff) {
++            0
++        } else {
++            len
++        };
 +        let mut buf = [0; MAX_REPLY];
 +        buf[..len].copy_from_slice(&bytes[..len]);
 +        Self {
@@ -992,6 +1114,7 @@ index 0000000..5f98e6e
 +
 +    fn with_id(opcode: u8, slot: u8, id: &UserId) -> Self {
 +        // The slot is sent as a Windows "sub-factor": 0xf5 is the first one.
++        let slot = slot.min(SLOTS - 1);
 +        let mut request = Self::new(&[0xff, opcode, 0xf0 | (slot + 5)], MAX_REQUEST, 2);
 +        request.buf[4..4 + id.as_bytes().len()].copy_from_slice(id.as_bytes());
 +        request
@@ -1074,11 +1197,11 @@ index 0000000..5f98e6e
 +}
 diff --git a/drivers/usb/misc/elanfp/session.rs b/drivers/usb/misc/elanfp/session.rs
 new file mode 100644
-index 0000000..ee5386a
+index 0000000..ccc576e
 --- /dev/null
 +++ b/drivers/usb/misc/elanfp/session.rs
-@@ -0,0 +1,451 @@
-+// SPDX-License-Identifier: LGPL-2.1-or-later
+@@ -0,0 +1,455 @@
++// SPDX-License-Identifier: LGPL-2.1+
 +//! Operations as state machines.
 +
 +use crate::proto::{self, Request, SlotInfo, Status, UserId, Variant, ENROLL_STAGES, SLOTS};
@@ -1268,7 +1391,9 @@ index 0000000..ee5386a
 +            State::Start => match self.operation {
 +                Operation::Clear => self.send(Request::wipe(), State::Wiped),
 +                Operation::List if !self.variant.can_list() => Err(Error::Unsupported),
-+                Operation::Delete { slot, .. } if slot >= SLOTS => Err(Error::NotFound),
++                Operation::Delete { slot, .. } if self.variant.can_list() && slot >= SLOTS => {
++                    Err(Error::NotFound)
++                }
 +                _ => self.send(Request::enrolled_count(), State::Count),
 +            },
 +            State::NextTouch { slot } => self.next_touch(slot),
@@ -1349,6 +1474,7 @@ index 0000000..ee5386a
 +                (Status::Ok(0), Operation::Enroll(id)) => {
 +                    self.send(Request::commit(slot, &id), State::Commit { slot })
 +                }
++                (Status::Ok(0), _) => Err(Error::Misuse),
 +                (Status::Refused, _) => Err(Error::Refused),
 +                _ => Err(Error::Duplicate),
 +            },
@@ -1425,6 +1551,7 @@ index 0000000..ee5386a
 +            ),
 +            Operation::Delete { .. } if count == 0 => Err(Error::NotFound),
 +            Operation::Delete { slot, id } => {
++                let slot = if self.variant.can_list() { slot } else { 0 };
 +                self.send(Request::delete(slot, &id), State::Delete { count })
 +            }
 +            Operation::Clear => Err(Error::Misuse),
@@ -1531,11 +1658,11 @@ index 0000000..ee5386a
 +}
 diff --git a/include/uapi/linux/elanfp.h b/include/uapi/linux/elanfp.h
 new file mode 100644
-index 0000000..5d3a0fa
+index 0000000..9baad5f
 --- /dev/null
 +++ b/include/uapi/linux/elanfp.h
 @@ -0,0 +1,98 @@
-+/* SPDX-License-Identifier: LGPL-2.1-or-later WITH Linux-syscall-note */
++/* SPDX-License-Identifier: LGPL-2.1+ WITH Linux-syscall-note */
 +/*
 + * /dev/elanfp: ELAN match-on-chip fingerprint reader
 + *

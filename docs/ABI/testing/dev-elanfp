@@ -1,0 +1,43 @@
+What:		/dev/elanfp
+Date:		December 2026
+KernelVersion:	7.3
+Contact:	Jyothi Vikrama Simha Reddy Dirisinapu <jvikramsrd@gmail.com>
+Description:
+		Character device for ELAN match-on-chip fingerprint readers
+		(USB IDs 04f3:0c00 and 04f3:0c4c).
+
+		The reader performs template storage and fingerprint matching
+		in hardware. Because reader replies carry no command identifier
+		and an active finger wait outlives the issuing process (and
+		even a USB reset), this driver runs whole operations inside the
+		kernel and prevents raw userspace access to the USB interface.
+
+		Only one process may hold /dev/elanfp open at a time; a second
+		open() returns -EBUSY. Closing the file descriptor (including on
+		process exit or crash) aborts any active operation and stops a
+		pending finger wait.
+
+		The ioctl interface is defined in <linux/elanfp.h> (magic 0xE7):
+
+		ELANFP_IOC_INFO (_IOR(0xE7, 0, struct elanfp_info))
+		  Returns ABI version, USB vendor/product IDs, required
+		  enrollment stages, and capability flags (ELANFP_FLAG_CAN_LIST).
+
+		ELANFP_IOC_START (_IOW(0xE7, 1, struct elanfp_start))
+		  Starts one operation: ELANFP_OP_IDENTIFY, ELANFP_OP_ENROLL,
+		  ELANFP_OP_LIST, ELANFP_OP_DELETE, or ELANFP_OP_CLEAR. Stops
+		  any prior finger wait and drains stale replies before issuing
+		  the first command. Returns -EBUSY if an operation is already
+		  running.
+
+		ELANFP_IOC_NEXT (_IOR(0xE7, 2, struct elanfp_event))
+		  Advances the running operation until the next event
+		  (ELANFP_EVENT_TOUCH, BAD_TOUCH, STAGE, MATCH, NO_MATCH,
+		  PRINT, ENROLLED, DONE, or FAILED). Returns -ECANCELED after
+		  ELANFP_IOC_CANCEL, -ENODEV on unplug, or -ERESTARTSYS if
+		  interrupted by a signal while waiting for a finger.
+
+		ELANFP_IOC_CANCEL (_IO(0xE7, 3))
+		  Requests cancellation of the active operation. May be called
+		  from another thread while ELANFP_IOC_NEXT is blocking.
+Users:		fprintd / libfprint (optional elanmoc2 driver)
