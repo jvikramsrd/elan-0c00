@@ -92,12 +92,12 @@ Only after a positive answer. Before that:
       [how you tested them](https://docs.kernel.org/process/generated-content.html).
 - [ ] Reserve the number `0xE7` in `Documentation/userspace-api/ioctl/ioctl-number.rst`
       (`linux/make-patches.sh` adds this automatically when given a Linux tree;
-      it was free in Linux 7.2/7.3).
+      it was free in Linux 7.4).
 - [ ] Include `Documentation/ABI/testing/dev-elanfp` and `driver/Kconfig`
       (both generated automatically by `linux/make-patches.sh`).
 - [ ] Build and test on the `usb-next` branch of
       `git.kernel.org/pub/scm/linux/kernel/git/gregkh/usb.git`. The patch here is
-      for 7.3.
+      for 7.3; `linux/make-patches.sh` with a newer tree makes one that fits it.
 
 Then, in that tree:
 

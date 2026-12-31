@@ -46,9 +46,9 @@ Follow the official Linux kernel documentation for external modules and Rust:
 
 You need:
 
-- Linux 7.3 kernel build tree or headers with `CONFIG_RUST=y` and `CONFIG_USB=y`
-  (kernels older than 7.3 lack safe `miscdevice` unload handling via `.owner`,
-  and Linux 7.4 changes the Rust `MiscDevice` API).
+- Linux 7.3 or 7.4 build tree or headers with `CONFIG_RUST=y` and `CONFIG_USB=y`
+  (kernels older than 7.3 lack safe `miscdevice` unload handling via `.owner`).
+  The Rust side of the kernel changes often, so a newer one may need changes here.
 - The very `rustc` that built the kernel, and its C toolchain (`gcc`, or `clang`
   with `LLVM=1` — the Makefile auto-detects `CONFIG_CC_IS_CLANG=y`). It also
   finds a `rustc` with a version in its name, and says which one is needed if
@@ -58,17 +58,25 @@ You need:
 It does not matter which distribution you use, only what its kernel offers. This
 says whether yours will do:
 
-    uname -r                                                       # 7.3.something
+    uname -r                                                       # 7.3 or 7.4
     grep -E '^CONFIG_(RUST|USB)=' /lib/modules/$(uname -r)/build/.config   # both =y
     ls /lib/modules/$(uname -r)/build/rust/libkernel.rmeta         # exists
 
-`make` checks the same and says what is missing. On Ubuntu 26.10, for example,
-that is:
+`make` checks the same and says what is missing. As of December 2026:
 
-    sudo apt install make gcc linux-headers-$(uname -r) linux-lib-rust-$(uname -r) rustc-1.97
+| Distribution | Kernel | What to install |
+|---|---|---|
+| Fedora 45 | 7.3.11 | `sudo dnf install make gcc rust kernel-devel` |
+| Arch Linux | 7.3.11 | `sudo pacman -S --needed make gcc rust linux-headers` |
+| Ubuntu 26.10 | 7.3.0 | `sudo apt install make gcc linux-headers-$(uname -r) linux-lib-rust-$(uname -r) rustc-1.97` |
+| Debian sid | 7.3.11 | Does not work with Debian's own kernel, see below |
 
-If your kernel was built without Rust, there is no way to load this driver into
-it. Use a kernel that has it, or build one. The optional `fprintd` part also
+The driver was built on the first three with their own kernel and compiler. Other
+distributions work the same way if their kernel passes the check above.
+
+If your kernel lacks one of these, no driver written in Rust can be added to it.
+Debian's has USB as a module (`CONFIG_USB=m`), which leaves out the Rust side of
+USB, and comes without the Rust library. Use a kernel that has them, or build one. The optional `fprintd` part also
 needs systemd. Systems that keep `/usr` read-only, such as Fedora Silverblue and
 NixOS, need the module built into their image instead.
 

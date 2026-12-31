@@ -660,7 +660,7 @@ impl usb::Driver for ElanFp {
                 let file = MiscDeviceRegistration::register(options);
                 // SAFETY: It is part of the driver's data, which is always dropped.
                 #[cfg(linux_7_4)]
-                let file = unsafe { MiscDeviceRegistration::register(options, Node) };
+                let file = unsafe { MiscDeviceRegistration::register(options, Ok(Node)) };
                 file
             },
         })

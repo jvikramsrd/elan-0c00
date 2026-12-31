@@ -53,7 +53,7 @@ check-kdir:
 	fi
 	@release="$(KRELEASE)"; major=$${release%%.*}; minor=$${release#*.}; minor=$${minor%%[!0-9]*}; \
 	if [ "$$major" -lt 7 ] || { [ "$$major" -eq 7 ] && [ "$$minor" -lt 3 ]; }; then \
-		echo "error: kernel $$release is too old: this driver needs Linux 7.3." >&2; \
+		echo "error: kernel $$release is too old: this driver needs Linux 7.3 or 7.4." >&2; \
 		exit 1; \
 	fi
 	@if ! command -v "$(RUSTC)" >/dev/null 2>&1 && [ ! -x "$(RUSTC)" ]; then \
