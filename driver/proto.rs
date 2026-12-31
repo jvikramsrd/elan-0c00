@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LGPL-2.1-or-later
+// SPDX-License-Identifier: LGPL-2.1+
 //! Wire format: command encoding and reply decoding.
 //!
 //! Commands go out on bulk endpoint 0x01. Replies come back on 0x83, except
@@ -84,6 +84,12 @@ impl UserId {
         let bytes = &bytes[..bytes.len().min(variant.max_user_id())];
         // The chip pads with NULs; padding is not part of the ID.
         let len = bytes.iter().rposition(|&b| b != 0).map_or(0, |i| i + 1);
+        // A full slot of 0xff is indistinguishable from a deleted slot in slot_info.
+        let len = if len == variant.max_user_id() && bytes.iter().all(|&b| b == 0xff) {
+            0
+        } else {
+            len
+        };
         let mut buf = [0; MAX_REPLY];
         buf[..len].copy_from_slice(&bytes[..len]);
         Self {
@@ -201,6 +207,7 @@ impl Request {
 
     fn with_id(opcode: u8, slot: u8, id: &UserId) -> Self {
         // The slot is sent as a Windows "sub-factor": 0xf5 is the first one.
+        let slot = slot.min(SLOTS - 1);
         let mut request = Self::new(&[0xff, opcode, 0xf0 | (slot + 5)], MAX_REQUEST, 2);
         request.buf[4..4 + id.as_bytes().len()].copy_from_slice(id.as_bytes());
         request

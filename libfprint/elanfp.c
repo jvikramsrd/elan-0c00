@@ -168,10 +168,20 @@ finish (FpiDeviceElanmoc2 *self, GError *error)
       break;
 
     case FPI_DEVICE_ACTION_ENROLL:
+      if (!enroll_print)
+        {
+          fpi_device_action_error (device, fpi_device_error_new (FP_DEVICE_ERROR_PROTO));
+          break;
+        }
       fpi_device_enroll_complete (device, g_object_ref (enroll_print), NULL);
       break;
 
     case FPI_DEVICE_ACTION_LIST:
+      if (!list)
+        {
+          fpi_device_action_error (device, fpi_device_error_new (FP_DEVICE_ERROR_PROTO));
+          break;
+        }
       fpi_device_list_complete (device, g_steal_pointer (&list), NULL);
       break;
 
@@ -291,24 +301,51 @@ handle_event (FpiDeviceElanmoc2 *self, const struct elanfp_event *event)
       break;
 
     case ELANFP_EVENT_STAGE:
+      if (!self->enroll_print)
+        {
+          finish (self, fpi_device_error_new (FP_DEVICE_ERROR_PROTO));
+          return;
+        }
       self->enroll_stage = event->value;
       fpi_device_enroll_progress (device, self->enroll_stage, NULL, NULL);
       break;
 
     case ELANFP_EVENT_MATCH:
+      if (fpi_device_get_current_action (device) != FPI_DEVICE_ACTION_VERIFY &&
+          fpi_device_get_current_action (device) != FPI_DEVICE_ACTION_IDENTIFY)
+        {
+          finish (self, fpi_device_error_new (FP_DEVICE_ERROR_PROTO));
+          return;
+        }
       print = print_from_event (self, event);
       report_touch (self, print, NULL);
       break;
 
     case ELANFP_EVENT_NO_MATCH:
+      if (fpi_device_get_current_action (device) != FPI_DEVICE_ACTION_VERIFY &&
+          fpi_device_get_current_action (device) != FPI_DEVICE_ACTION_IDENTIFY)
+        {
+          finish (self, fpi_device_error_new (FP_DEVICE_ERROR_PROTO));
+          return;
+        }
       report_touch (self, NULL, NULL);
       break;
 
     case ELANFP_EVENT_PRINT:
+      if (!self->list)
+        {
+          finish (self, fpi_device_error_new (FP_DEVICE_ERROR_PROTO));
+          return;
+        }
       g_ptr_array_add (self->list, print_from_event (self, event));
       break;
 
     case ELANFP_EVENT_ENROLLED:
+      if (!self->enroll_print)
+        {
+          finish (self, fpi_device_error_new (FP_DEVICE_ERROR_PROTO));
+          return;
+        }
       print_set_data (self, self->enroll_print, event);
       break;
 
@@ -375,7 +412,11 @@ next_event (FpiDeviceElanmoc2 *self)
 static void
 elanmoc2_cancel (FpDevice *device)
 {
-  if (ioctl (FPI_DEVICE_ELANMOC2 (device)->fd, ELANFP_IOC_CANCEL) < 0)
+  FpiDeviceElanmoc2 *self = FPI_DEVICE_ELANMOC2 (device);
+
+  if (self->fd < 0)
+    return;
+  if (ioctl (self->fd, ELANFP_IOC_CANCEL) < 0)
     fp_warn ("Could not cancel: %s", g_strerror (errno));
 }
 
@@ -468,7 +509,8 @@ elanmoc2_open (FpDevice *device)
   else if (info.abi != ELANFP_ABI_VERSION ||
            info.enroll_stages != ENROLL_STAGES ||
            info.vendor != g_usb_device_get_vid (usb) ||
-           info.product != g_usb_device_get_pid (usb))
+           info.product != g_usb_device_get_pid (usb) ||
+           !!(info.flags & ELANFP_FLAG_CAN_LIST) != !!can_list (self))
     error = fpi_device_error_new_msg (FP_DEVICE_ERROR_NOT_SUPPORTED,
                                       "The elanfp kernel module does not fit "
                                       "this libfprint or this reader");

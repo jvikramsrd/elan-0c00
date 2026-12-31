@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LGPL-2.1-or-later
+// SPDX-License-Identifier: LGPL-2.1+
 //! Operations as state machines.
 
 use crate::proto::{self, Request, SlotInfo, Status, UserId, Variant, ENROLL_STAGES, SLOTS};
@@ -188,7 +188,9 @@ impl Session {
             State::Start => match self.operation {
                 Operation::Clear => self.send(Request::wipe(), State::Wiped),
                 Operation::List if !self.variant.can_list() => Err(Error::Unsupported),
-                Operation::Delete { slot, .. } if slot >= SLOTS => Err(Error::NotFound),
+                Operation::Delete { slot, .. } if self.variant.can_list() && slot >= SLOTS => {
+                    Err(Error::NotFound)
+                }
                 _ => self.send(Request::enrolled_count(), State::Count),
             },
             State::NextTouch { slot } => self.next_touch(slot),
@@ -269,6 +271,7 @@ impl Session {
                 (Status::Ok(0), Operation::Enroll(id)) => {
                     self.send(Request::commit(slot, &id), State::Commit { slot })
                 }
+                (Status::Ok(0), _) => Err(Error::Misuse),
                 (Status::Refused, _) => Err(Error::Refused),
                 _ => Err(Error::Duplicate),
             },
@@ -345,6 +348,7 @@ impl Session {
             ),
             Operation::Delete { .. } if count == 0 => Err(Error::NotFound),
             Operation::Delete { slot, id } => {
+                let slot = if self.variant.can_list() { slot } else { 0 };
                 self.send(Request::delete(slot, &id), State::Delete { count })
             }
             Operation::Clear => Err(Error::Misuse),

@@ -416,3 +416,47 @@ fn last_match_reader_never_lists() {
     reply[2..2 + id.as_bytes().len()].copy_from_slice(id.as_bytes());
     assert_eq!(session.step(Some(&reply)), Event::Match { slot: 0, id });
 }
+
+#[test]
+fn last_match_delete_ignores_slot() {
+    let id = UserId::new(b"FP1-20260101-0-00000000-A", Variant::LastMatch);
+    let mut session = Session::new(Operation::Delete { slot: 200, id }, Variant::LastMatch);
+    assert_eq!(
+        session.step(None),
+        Event::Transfer(Request::enrolled_count())
+    );
+    let expected = Request::delete(0, &id);
+    assert_eq!(expected.as_bytes()[3], 0xf5);
+    assert_eq!(session.step(Some(&[0x40, 1])), Event::Transfer(expected));
+    assert_eq!(
+        session.step(Some(&[0x40, 0])),
+        Event::Transfer(Request::enrolled_count())
+    );
+    assert_eq!(session.step(Some(&[0x40, 0])), Event::Done);
+
+    let mut standard = Session::new(Operation::Delete { slot: 200, id }, Variant::Standard);
+    assert_eq!(standard.step(None), Event::Failed(Error::NotFound));
+}
+
+#[test]
+fn all_ff_full_length_id_is_rejected_and_short_ff_survives() {
+    assert!(UserId::new(&[0xff; 68], Variant::LastMatch).is_empty());
+    assert!(UserId::new(&[0xff; 62], Variant::Standard).is_empty());
+
+    let short = UserId::new(&[0xff; 3], Variant::Standard);
+    assert!(!short.is_empty());
+    let mut reply = [0u8; 64];
+    reply[0] = 0x40;
+    reply[2..5].copy_from_slice(short.as_bytes());
+    assert_eq!(
+        elanfp_protocol::proto::slot_info(&reply, Variant::Standard),
+        Ok(elanfp_protocol::proto::SlotInfo::Used(short))
+    );
+}
+
+#[test]
+fn request_with_id_clamps_out_of_range_slot() {
+    let id = new_id();
+    assert_eq!(Request::commit(255, &id).as_bytes()[3], 0xfe);
+    assert_eq!(Request::delete(255, &id).as_bytes()[3], 0xfe);
+}
