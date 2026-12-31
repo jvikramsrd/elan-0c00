@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LGPL-2.1-or-later
+// SPDX-License-Identifier: LGPL-2.1+
 //! The numbers that stand for events and errors in `elanfp.h`.
 
 use crate::proto::{Status, UserId};

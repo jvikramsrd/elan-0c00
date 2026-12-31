@@ -3,7 +3,7 @@
 # Builds the libfprint that fprintd uses to talk to the kernel driver, as
 # build/libfprint-2.so.2.0.0. Run it as yourself, not with sudo.
 #
-#   sudo dnf install git meson && sudo dnf builddep libfprint
+# Requires: git, meson, ninja, and libfprint's build dependencies (glib, gusb, nss/openssl, etc.).
 #   libfprint/build.sh
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)

@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: LGPL-2.1+
+
+obj-m := elanfp.o
+
+# Linux 7.4 changed MiscDevice.
+ifeq ($(shell [ $(VERSION) -gt 7 ] || { [ $(VERSION) -eq 7 ] && [ $(PATCHLEVEL) -ge 4 ]; } && echo y),y)
+RUSTFLAGS_elanfp.o := --cfg linux_7_4
+endif

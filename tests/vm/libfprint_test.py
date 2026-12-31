@@ -43,12 +43,17 @@ class Chip:
         self.abort_fails = False
         self.racing_touch = False
         self.stalls = 0
+        self.delays = {}  # seconds until the reply, by command
 
     def command(self, out):
         self.log.append(out)
         assert out[0] == 0x40, out.hex()
         op = out[2]
         quick = self.replies[0x83].append
+        if op in self.delays:
+            import threading
+            answer, delay = quick, self.delays[op]
+            quick = lambda reply: threading.Timer(delay, answer, (reply,)).start()  # noqa: E731
         if op in (0x01, 0x03):
             if self.waiting and self.racing_touch:  # still busy with a touch
                 self.replies[0x84].append(b"\x40\x00")

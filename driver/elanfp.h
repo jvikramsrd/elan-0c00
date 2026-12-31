@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: LGPL-2.1-or-later WITH Linux-syscall-note */
+/* SPDX-License-Identifier: LGPL-2.1+ WITH Linux-syscall-note */
 /*
  * /dev/elanfp: ELAN match-on-chip fingerprint reader
  *
@@ -92,7 +92,11 @@ struct elanfp_event {
 #define ELANFP_IOC_START _IOW(0xE7, 1, struct elanfp_start)
 /* Waits. Fails with ECANCELED after a cancel, ENODEV after an unplug. */
 #define ELANFP_IOC_NEXT _IOR(0xE7, 2, struct elanfp_event)
-/* May be called while another thread is in ELANFP_IOC_NEXT. */
+/*
+ * May be called while another thread is in ELANFP_IOC_NEXT. Has no effect once
+ * the reader has been told to store or erase a print: the operation then ends
+ * as usual, so that no change goes unnoticed.
+ */
 #define ELANFP_IOC_CANCEL _IO(0xE7, 3)
 
 #endif /* _UAPI_LINUX_ELANFP_H */

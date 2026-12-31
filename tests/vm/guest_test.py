@@ -30,6 +30,7 @@ PID = int(os.environ["ELAN_PID"], 16)
 NODE = "/dev/elanfp"
 INFO, START, NEXT, CANCEL = 0x8010E700, 0x408CE701, 0x808CE702, 0xE703
 IDENTIFY, ENROLL, LIST, DELETE, CLEAR = range(5)
+SLOW = int(os.environ.get("VM_SLOW", "1"))  # for programs, not for the driver
 TOUCH, BAD_TOUCH, STAGE, MATCH, NO_MATCH, PRINT, ENROLLED, DONE, FAILED = range(9)
 
 
@@ -253,6 +254,51 @@ class KernelTest(unittest.TestCase):
             self.assertIsNone(self.chip.waiting)
             self.assertErrno(errno.EINVAL, next_event, fd)
 
+    def test_cancel_while_the_reader_is_slow(self):
+        fd = self.open()
+        self.chip.delays = {0x04: 3}
+        start(fd, IDENTIFY)
+        threading.Timer(0.2, fcntl.ioctl, (fd, CANCEL)).start()
+        begin = time.monotonic()
+        self.assertErrno(errno.ECANCELED, next_event, fd)
+        self.assertLess(time.monotonic() - begin, 1.5)
+        self.chip.delays = {}
+        wait_for(lambda: self.chip.replies[0x83], what="the late reply")
+        # It must not count as an answer to anything.
+        self.chip.touches = [0xFD]
+        start(fd, IDENTIFY)
+        self.assertEqual([e[0] for e in finish(fd)], [TOUCH, NO_MATCH, DONE])
+
+    def cancel_during(self, fd, command):
+        """Cancels once the reader works on `command`, and returns all events."""
+        self.chip.delays = {command: 1.2}
+        sent = self.chip.sent(command)
+
+        def cancel():
+            wait_for(lambda: self.chip.sent(command) > sent, what=f"command {command:x}")
+            fcntl.ioctl(fd, CANCEL)
+
+        thread = threading.Thread(target=cancel)
+        thread.start()
+        try:
+            return finish(fd)
+        finally:
+            thread.join()
+            self.chip.delays = {}
+
+    def test_cancel_too_late(self):
+        # What the reader has changed cannot be taken back, so the program must
+        # hear about it: a stored finger that nobody knows of would stay there.
+        fd = self.open()
+        self.chip.touches = [0] * 8
+        start(fd, ENROLL, name=b"owner")
+        events = self.cancel_during(fd, 0x11)
+        self.assertEqual([e[0] for e in events[-2:]], [ENROLLED, DONE])
+        self.assertEqual(events[-2][2], b"owner")
+        start(fd, DELETE, 0, b"owner")
+        self.assertEqual(self.cancel_during(fd, 0x13)[-1][0], DONE)
+        self.assertEqual(self.chip.slots, [None] * 5 + [OTHER] + [None] * 4)
+
     def test_unplug_during_wait(self):
         fd = self.open()
         start(fd, IDENTIFY)
@@ -356,7 +402,7 @@ class KernelTest(unittest.TestCase):
 def command(*args, touches=None, chip=None, timeout=25, **kwargs):
     if touches is not None:
         chip.touches = list(touches)
-    return subprocess.run(args, capture_output=True, text=True, timeout=timeout,
+    return subprocess.run(args, capture_output=True, text=True, timeout=timeout * SLOW,
                           stdin=subprocess.DEVNULL, **kwargs)
 
 
@@ -394,7 +440,7 @@ class SystemTest(unittest.TestCase):
 
     def test_2_fprintd_is_confined_and_uses_the_driver(self):
         verify = subprocess.Popen(["fprintd-verify", "owner"], stdout=subprocess.DEVNULL)
-        wait_for(lambda: self.chip.waiting, 10, "finger wait")
+        wait_for(lambda: self.chip.waiting, 10 * SLOW, "finger wait")
         pid = self.daemon()
         with open(f"/proc/{pid}/attr/current") as label:
             self.assertIn(":fprintd_t:", label.read())
@@ -446,7 +492,7 @@ class SystemTest(unittest.TestCase):
         # fprintd dies while the reader waits
         verify = subprocess.Popen(["fprintd-verify", "owner"], stdout=subprocess.PIPE,
                                   stderr=subprocess.STDOUT)
-        wait_for(lambda: self.chip.waiting, 10, "finger wait")
+        wait_for(lambda: self.chip.waiting, 10 * SLOW, "finger wait")
         os.kill(self.daemon(), signal.SIGKILL)
         verify.kill()  # it waits for ever for a daemon that is gone
         verify.communicate()

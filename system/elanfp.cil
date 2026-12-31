@@ -1,8 +1,15 @@
 ; SPDX-License-Identifier: LGPL-2.1-or-later
-; SELinux: /dev/elanfp has a type of its own that, among confined services,
-; only fprintd may use.
+; SELinux: /dev/elanfp has a device_node type of its own so core device
+; management services (kernel, udev, systemd) can manage it; among ordinary
+; confined services, only fprintd may use it.
 (type elanfp_device_t)
 (roletype object_r elanfp_device_t)
 (typeattributeset device_node (elanfp_device_t))
 (filecon "/dev/elanfp" char (system_u object_r elanfp_device_t ((s0) (s0))))
-(allow fprintd_t elanfp_device_t (chr_file (getattr open read write ioctl lock)))
+(optional elanfp_devtmpfs
+  (typetransition kernel_t device_t chr_file "elanfp" elanfp_device_t)
+  (allow kernel_t elanfp_device_t (chr_file (create setattr unlink getattr))))
+(optional elanfp_fprintd
+  (allow fprintd_t elanfp_device_t (chr_file (getattr open read write ioctl))))
+(optional elanfp_lib
+  (filecon "/usr/local/lib(64)?/elanfp/libfprint-2\.so(\.[^/]+)*" file (system_u object_r lib_t ((s0) (s0)))))

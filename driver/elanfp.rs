@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LGPL-2.1-or-later
+// SPDX-License-Identifier: LGPL-2.1+
 //! Kernel driver for ELAN match-on-chip fingerprint readers (04f3:0c00 family).
 //!
 //! The driver owns the reader and runs whole operations on it. `/dev/elanfp`
@@ -11,21 +11,48 @@
 use core::ptr::NonNull;
 use kernel::{
     bindings,
-    device::{self, Core},
+    device::{
+        self,
+        Core, //
+    },
     driver,
     fs::File,
-    ioctl::{_IO, _IOR, _IOW},
-    miscdevice::{MiscDevice, MiscDeviceOptions, MiscDeviceRegistration},
+    ioctl::{
+        _IO,
+        _IOR,
+        _IOW, //
+    },
+    miscdevice::{
+        MiscDevice,
+        MiscDeviceOptions,
+        MiscDeviceRegistration, //
+    },
     new_mutex,
     prelude::*,
     sync::{
-        atomic::{Atomic, Relaxed},
-        Arc, ArcBorrow, Mutex,
+        atomic::{
+            Atomic,
+            Full,
+            Relaxed,
+            Release, //
+        },
+        Arc,
+        ArcBorrow,
+        Mutex, //
     },
-    time::{Instant, Monotonic},
-    transmute::{AsBytes, FromBytes},
-    uaccess::{UserPtr, UserSlice},
-    usb,
+    time::{
+        Instant,
+        Monotonic, //
+    },
+    transmute::{
+        AsBytes,
+        FromBytes, //
+    },
+    uaccess::{
+        UserPtr,
+        UserSlice, //
+    },
+    usb, //
 };
 
 #[allow(unreachable_pub)]
@@ -35,20 +62,34 @@ mod proto;
 #[allow(dead_code, unreachable_pub)]
 mod session;
 
-use proto::{Request, UserId, Variant, ENROLL_STAGES, EP_FINGER, EP_OUT, EP_REPLY};
-use session::{Event, Operation, Session};
+use proto::{
+    Request,
+    UserId,
+    Variant,
+    ENROLL_STAGES,
+    EP_FINGER,
+    EP_OUT,
+    EP_REPLY, //
+};
+use session::{
+    Event,
+    Operation,
+    Session, //
+};
 
 const VENDOR: u16 = 0x04f3;
 /// Any reply, rounded up to whole packets.
 const BUFFER_SIZE: usize = 128;
-const SEND_TIMEOUT_MS: i32 = 5_000;
+const SEND_TIMEOUT_MS: c_int = 5_000;
 /// How often a finger wait looks for a signal, a cancel or an unplug.
-const FINGER_POLL_MS: i32 = 100;
-const CLEAR_TIMEOUT_MS: i32 = 50;
+const FINGER_POLL_MS: c_int = 100;
+/// How often a reply wait looks for a cancel or an unplug.
+const REPLY_POLL_MS: c_int = 500;
+const CLEAR_TIMEOUT_MS: c_int = 50;
 const CLEAR_MAX_READS: usize = 8;
 /// A timeout this late says that the computer was busy, not that the reader
 /// had nothing to say.
-const CLEAR_LATE_MS: i64 = 25;
+const CLEAR_LATE_MS: i64 = 50;
 
 // The interface to user space. Keep in step with `elanfp.h`.
 
@@ -83,11 +124,11 @@ struct RawEvent {
     id: [u8; MAX_ID],
 }
 
-// SAFETY: these structs have no padding, which would leak kernel memory.
+// SAFETY: These structs have no padding, which would leak kernel memory.
 unsafe impl AsBytes for Info {}
-// SAFETY: as above.
+// SAFETY: These structs have no padding, which would leak kernel memory.
 unsafe impl AsBytes for RawEvent {}
-// SAFETY: every bit pattern is a valid `Start`.
+// SAFETY: Every bit pattern is a valid `Start`.
 unsafe impl FromBytes for Start {}
 
 const _: () = {
@@ -104,11 +145,17 @@ const IOC_NEXT: u32 = _IOR::<RawEvent>(IOCTL, 2);
 const IOC_CANCEL: u32 = _IO(IOCTL, 3);
 
 /// A counted reference to the USB device.
+///
+/// # Invariants
+///
+/// `self.0` points to a valid `struct usb_device` for which this wrapper owns
+/// one reference count acquired via `usb_get_dev` and released on `Drop` via
+/// `usb_put_dev`.
 struct UsbDevice(NonNull<bindings::usb_device>);
 
-// SAFETY: a `struct usb_device` is reference-counted and usable from any thread.
+// SAFETY: A `struct usb_device` is reference-counted and usable from any thread.
 unsafe impl Send for UsbDevice {}
-// SAFETY: the USB core does its own locking.
+// SAFETY: The USB core does its own locking.
 unsafe impl Sync for UsbDevice {}
 
 impl UsbDevice {
@@ -119,12 +166,12 @@ impl UsbDevice {
             .cast::<bindings::usb_interface>()
             .cast_mut();
         let endpoints = [EP_OUT, EP_REPLY, EP_FINGER, 0];
-        // SAFETY: the interface is bound to us during probe, and the list of
+        // SAFETY: The interface is bound to us during probe, and the list of
         // endpoints ends in 0.
         if !unsafe { bindings::usb_check_bulk_endpoints(raw, endpoints.as_ptr()) } {
             return Err(ENODEV);
         }
-        // SAFETY: the parent of a bound interface is a valid device.
+        // SAFETY: The parent of a bound interface is a valid device.
         let device = unsafe { bindings::usb_get_dev(bindings::interface_to_usbdev(raw)) };
         NonNull::new(device).map(Self).ok_or(ENODEV)
     }
@@ -137,10 +184,10 @@ impl UsbDevice {
     /// root, as a hub can lie about its own ports, and a Thunderbolt dock brings
     /// a USB controller of its own.
     fn is_external(&self) -> bool {
-        // SAFETY: we hold a reference to the device.
+        // SAFETY: We hold a reference to the device.
         let mut device: *const bindings::device = unsafe { &raw const (*self.0.as_ptr()).dev };
         while !device.is_null() {
-            // SAFETY: a registered device holds a reference to its parent, and
+            // SAFETY: A registered device holds a reference to its parent, and
             // so do the parents in turn.
             let (removable, parent) = unsafe { ((*device).removable, (*device).parent) };
             if removable == bindings::device_removable_DEVICE_REMOVABLE {
@@ -157,26 +204,26 @@ impl UsbDevice {
     /// The caller makes sure that the interface is still bound, see `Reader`.
     /// Signals do not cut a transfer short, as a killed program still has to
     /// stop the reader. All timeouts are short except the one after a wipe.
-    fn bulk(&self, endpoint: u8, data: &mut [u8], timeout_ms: i32) -> (Result, usize) {
+    fn bulk(&self, endpoint: u8, data: &mut [u8], timeout_ms: c_int) -> (Result, usize) {
         const PIPE_BULK: u32 = 3;
         const DIRECTION_IN: u8 = 0x80;
 
-        // SAFETY: we hold a reference to the device; its number does not change
+        // SAFETY: We hold a reference to the device; its number does not change
         // while an interface is bound.
         let number = unsafe { (*self.0.as_ptr()).devnum } as u32;
         let pipe = PIPE_BULK << 30
             | u32::from(endpoint & 0x0f) << 15
             | number << 8
             | u32::from(endpoint & DIRECTION_IN);
-        let mut moved = 0;
-        // SAFETY: the device is valid, and `data` is heap memory that lives
+        let mut moved: c_int = 0;
+        // SAFETY: The device is valid, and `data` is heap memory that lives
         // until the call returns, by when the transfer is over.
         let result = unsafe {
             bindings::usb_bulk_msg(
                 self.0.as_ptr(),
                 pipe,
                 data.as_mut_ptr().cast(),
-                data.len() as i32,
+                data.len() as c_int,
                 &mut moved,
                 timeout_ms,
             )
@@ -196,7 +243,7 @@ impl UsbDevice {
 
 impl Drop for UsbDevice {
     fn drop(&mut self) {
-        // SAFETY: this gives back the reference taken in `from_interface`.
+        // SAFETY: This gives back the reference taken in `from_interface`.
         unsafe { bindings::usb_put_dev(self.0.as_ptr()) };
     }
 }
@@ -273,7 +320,7 @@ impl Reader {
         state: &mut State,
         endpoint: u8,
         len: usize,
-        timeout_ms: i32,
+        timeout_ms: c_int,
     ) -> (Result, usize) {
         if self.gone.load(Relaxed) {
             return (Err(ENODEV), 0);
@@ -343,13 +390,14 @@ impl Reader {
             return Err(EBUSY);
         }
         self.cancelled.store(false, Relaxed);
-        if matches!(operation, Operation::Identify | Operation::Enroll(_)) {
-            self.stop_wait(&mut state)?;
-        } else {
-            self.clear(&mut state, EP_REPLY)?;
-        }
+        self.stop_wait(&mut state)?;
         state.session = Some(Session::new(operation, self.variant));
         Ok(())
+    }
+
+    /// Whether to give up now. A cancel that comes too late has no effect.
+    fn is_cancelled(&self, state: &State) -> bool {
+        self.cancelled.load(Relaxed) && state.session.as_ref().is_none_or(Session::can_cancel)
     }
 
     /// Runs the operation up to its next event.
@@ -378,7 +426,7 @@ impl Reader {
             state.waiting = false;
         }
         loop {
-            if self.cancelled.load(Relaxed) {
+            if self.is_cancelled(state) {
                 return Err(ECANCELED);
             }
             let State {
@@ -408,13 +456,23 @@ impl Reader {
         if request.reply_len == 0 {
             return Ok(0);
         }
-        let (result, received) = self.receive(
-            state,
-            request.reply_ep,
-            request.reply_len.into(),
-            request.timeout_ms as i32,
-        );
-        result.map(|()| received)
+        let mut remaining = c_int::try_from(request.timeout_ms).unwrap_or(c_int::MAX);
+        loop {
+            if self.is_cancelled(state) {
+                return Err(ECANCELED);
+            }
+            let slice = remaining.min(REPLY_POLL_MS);
+            match self.receive(state, request.reply_ep, request.reply_len.into(), slice) {
+                (Ok(()), received) => return Ok(received),
+                (Err(error), received) if error == ETIMEDOUT && received > 0 => {
+                    return Ok(received);
+                }
+                (Err(error), _) if error == ETIMEDOUT && remaining > slice => {
+                    remaining -= slice;
+                }
+                (Err(error), _) => return Err(error),
+            }
+        }
     }
 
     /// Waits for the reply to a touch and returns its length.
@@ -465,30 +523,37 @@ impl RawEvent {
 }
 
 kernel::sync::global_lock! {
-    // SAFETY: initialized in the module initializer, before the driver is
+    // SAFETY: Initialized in the module initializer, before the driver is
     // registered.
     unsafe(uninit) static READER: Mutex<Option<Arc<Reader>>> = None;
 }
 
-#[vtable]
-impl MiscDevice for Reader {
-    type Ptr = Arc<Reader>;
+/// The file `/dev/elanfp`. Each open file holds the `Reader` that was there
+/// when it was opened.
+struct Node;
 
-    fn open(_file: &File, _misc: &MiscDeviceRegistration<Self>) -> Result<Arc<Self>> {
+#[vtable]
+impl MiscDevice for Node {
+    #[cfg(not(linux_7_4))]
+    type Ptr = Arc<Reader>;
+    #[cfg(linux_7_4)]
+    type File = Arc<Reader>;
+
+    fn open(_file: &File, _misc: &MiscDeviceRegistration<Self>) -> Result<Arc<Reader>> {
         let reader = READER.lock().as_ref().cloned().ok_or(ENODEV)?;
-        if reader.in_use.xchg(true, kernel::sync::atomic::Full) {
+        if reader.in_use.xchg(true, Full) {
             return Err(EBUSY);
         }
         Ok(reader)
     }
 
     /// Also called when the program crashes or is killed.
-    fn release(reader: Arc<Self>, _file: &File) {
+    fn release(reader: Arc<Reader>, _file: &File) {
         reader.end(&mut reader.state.lock());
-        reader.in_use.store(false, kernel::sync::atomic::Release);
+        reader.in_use.store(false, Release);
     }
 
-    fn ioctl(reader: ArcBorrow<'_, Self>, _file: &File, cmd: u32, arg: usize) -> Result<isize> {
+    fn ioctl(reader: ArcBorrow<'_, Reader>, _file: &File, cmd: u32, arg: usize) -> Result<isize> {
         let user = |len| UserSlice::new(UserPtr::from_addr(arg), len);
         match cmd {
             IOC_INFO => user(size_of::<Info>()).writer().write(&Info {
@@ -508,7 +573,10 @@ impl MiscDevice for Reader {
             }
             IOC_NEXT => {
                 let event = reader.next()?;
-                user(size_of::<RawEvent>()).writer().write(&event)?;
+                if let Err(err) = user(size_of::<RawEvent>()).writer().write(&event) {
+                    reader.end(&mut reader.state.lock());
+                    return Err(err);
+                }
             }
             // Does not take the lock, which a waiting `IOC_NEXT` holds.
             IOC_CANCEL => reader.cancelled.store(true, Relaxed),
@@ -544,7 +612,7 @@ impl Drop for Published {
 struct ElanFp {
     // Dropped in this order: first nobody can open the file any more.
     #[pin]
-    _misc: MiscDeviceRegistration<Reader>,
+    _misc: MiscDeviceRegistration<Node>,
     reader: Published,
 }
 
@@ -584,11 +652,27 @@ impl usb::Driver for ElanFp {
                     dev_warn!(dev, "ignoring a fingerprint reader on an outside port\n");
                     return Err(ENODEV);
                 }
-                let reader = Published::new(Reader::new(device, product)?)?;
-                dev_info!(dev, "ELAN fingerprint reader {:04x}:{:04x}\n", VENDOR, product);
-                reader
+                Published::new(Reader::new(device, product)?)?
             },
-            _misc <- MiscDeviceRegistration::register(MiscDeviceOptions { name: c"elanfp" }),
+            _misc <- {
+                let options = MiscDeviceOptions { name: c"elanfp" };
+                #[cfg(not(linux_7_4))]
+                let file = MiscDeviceRegistration::register(options);
+                // SAFETY: It is part of the driver's data, which is always dropped.
+                #[cfg(linux_7_4)]
+                let file = unsafe { MiscDeviceRegistration::register(options, Ok(Node)) };
+                file
+            },
+        })
+        .pin_chain(move |this| {
+            let dev: &device::Device<Core<'_>> = interface.as_ref();
+            dev_info!(
+                dev,
+                "ELAN fingerprint reader {:04x}:{:04x}\n",
+                VENDOR,
+                this.reader.0.product
+            );
+            Ok(())
         })
     }
 
@@ -605,7 +689,7 @@ struct ElanFpModule {
 
 impl kernel::InPlaceModule for ElanFpModule {
     fn init(module: &'static ThisModule) -> impl PinInit<Self, Error> {
-        // SAFETY: called exactly once, before anything can use the lock.
+        // SAFETY: Called exactly once, before anything can use the lock.
         unsafe { READER.init() };
         try_pin_init!(Self {
             _driver <- driver::Registration::new(

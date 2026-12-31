@@ -17,32 +17,50 @@ cd "$work/linux"
 git init -q .
 cp "$linux/drivers/usb/misc/Kconfig" "$linux/drivers/usb/misc/Makefile" drivers/usb/misc/
 cp "$linux/MAINTAINERS" .
+if [ -f "$linux/Documentation/userspace-api/ioctl/ioctl-number.rst" ]; then
+  install -D -m 644 "$linux/Documentation/userspace-api/ioctl/ioctl-number.rst" \
+    Documentation/userspace-api/ioctl/ioctl-number.rst
+fi
 commit
-mkdir -p drivers/usb/misc/elanfp include/uapi/linux
+
+mkdir -p drivers/usb/misc/elanfp include/uapi/linux Documentation/ABI/testing
 for file in elanfp code proto session; do cp "$here/driver/$file.rs" drivers/usb/misc/elanfp/; done
+# The kernel's own copy only has the lines for its own version.
+version=$(awk '/^VERSION =/ { v = $3 } /^PATCHLEVEL =/ { print v * 1000 + $3; exit }' "$linux/Makefile")
+awk -v new="$([ "$version" -ge 7004 ] && echo 1 || echo 0)" '
+  /^ *#\[cfg\(not\(linux_7_4\)\)\]$/ { if (new) getline; next }
+  /^ *#\[cfg\(linux_7_4\)\]$/ { if (!new) { getline }; next }
+  /SAFETY: It is part of the driver/ && !new { next }
+  { print }
+' "$here/driver/elanfp.rs" > drivers/usb/misc/elanfp/elanfp.rs
+if grep -n linux_7_4 drivers/usb/misc/elanfp/elanfp.rs; then exit 1; fi
 cp "$here/driver/elanfp.h" include/uapi/linux/
-printf '# SPDX-License-Identifier: GPL-2.0\nobj-$(CONFIG_USB_ELANFP) += elanfp.o\n' > drivers/usb/misc/elanfp/Makefile
+cp "$here/docs/ABI/testing/dev-elanfp" Documentation/ABI/testing/
+printf '# SPDX-License-Identifier: LGPL-2.1+\nobj-$(CONFIG_USB_ELANFP) += elanfp.o\n' > drivers/usb/misc/elanfp/Makefile
 printf 'obj-$(CONFIG_USB_ELANFP)\t\t+= elanfp/\n' >> drivers/usb/misc/Makefile
-cat >> drivers/usb/misc/Kconfig <<'K'
+printf '\n' >> drivers/usb/misc/Kconfig
+sed '1{/^# SPDX-License-Identifier:/d;}; 2{/^$/d;}' "$here/driver/Kconfig" >> drivers/usb/misc/Kconfig
 
-config USB_ELANFP
-	tristate "ELAN match-on-chip fingerprint reader"
-	depends on RUST && USB = y
-	help
-	  Say Y or M here for the ELAN fingerprint readers with the USB IDs
-	  04f3:0c00 and 04f3:0c4c, which store and compare fingerprints
-	  themselves. The driver runs enroll, identify and delete on the
-	  reader and offers them to root as /dev/elanfp. It needs a
-	  libfprint that knows this file.
+if [ -f Documentation/userspace-api/ioctl/ioctl-number.rst ]; then
+  awk '
+    /^0xE5[[:space:]]/ && !done {
+      print
+      print "0xE7  00-0F  uapi/linux/elanfp.h                                     ELAN match-on-chip fingerprint reader"
+      print "                                                                     <mailto:jvikramsrd@gmail.com>"
+      done = 1
+      next
+    }
+    { print }
+  ' Documentation/userspace-api/ioctl/ioctl-number.rst > ioctl-number.rst.new
+  mv ioctl-number.rst.new Documentation/userspace-api/ioctl/ioctl-number.rst
+fi
 
-	  To compile this driver as a module, choose M here: the module
-	  will be called elanfp.
-K
 cat > entry <<'K'
 ELAN MATCH-ON-CHIP FINGERPRINT READER DRIVER
 M:	Jyothi Vikrama Simha Reddy Dirisinapu <jvikramsrd@gmail.com>
 L:	linux-usb@vger.kernel.org
 S:	Maintained
+F:	Documentation/ABI/testing/dev-elanfp
 F:	drivers/usb/misc/elanfp/
 F:	include/uapi/linux/elanfp.h
 
