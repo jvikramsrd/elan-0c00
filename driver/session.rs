@@ -155,6 +155,21 @@ impl Session {
         }
     }
 
+    /// Whether the operation can still be given up. Once the reader has been told
+    /// to store or erase something, it does so whatever happens here, and the
+    /// caller must hear about it.
+    pub fn can_cancel(&self) -> bool {
+        match self.state {
+            State::Commit { .. }
+            | State::Delete { .. }
+            | State::CountAfterDelete { .. }
+            | State::Wiped
+            | State::CountAfterWipe => false,
+            State::Finishing => !matches!(self.operation, Operation::Enroll(_)),
+            _ => true,
+        }
+    }
+
     pub fn step(&mut self, reply: Option<&[u8]>) -> Event {
         let result = match (self.pending.take(), reply) {
             (Some(request), Some(reply)) => self.on_reply(request, reply),

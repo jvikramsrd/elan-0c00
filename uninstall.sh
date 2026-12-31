@@ -35,12 +35,18 @@ done
 
 [ "$(id -u)" = 0 ] || { echo "run this with sudo" >&2; exit 1; }
 
-if command -v systemctl >/dev/null 2>&1; then
+if [ -d /run/systemd/system ]; then
   systemctl stop fprintd.service 2>/dev/null
 fi
 
 if [ "$mode" = "all" ]; then
   rmmod elanfp 2>/dev/null
+  # From earlier versions of install.sh, which used DKMS
+  if command -v dkms >/dev/null 2>&1; then
+    for old in /var/lib/dkms/elanfp/[0-9]*; do
+      [ ! -d "$old" ] || dkms remove "elanfp/${old##*/}" --all
+    done
+  fi
   make -C "$here/driver" uninstall
 fi
 
@@ -59,7 +65,7 @@ if [ "$mode" = "all" ]; then
   fi
 fi
 
-if command -v systemctl >/dev/null 2>&1; then
+if [ -d /run/systemd/system ]; then
   systemctl daemon-reload
 fi
 

@@ -460,3 +460,40 @@ fn request_with_id_clamps_out_of_range_slot() {
     assert_eq!(Request::commit(255, &id).as_bytes()[3], 0xfe);
     assert_eq!(Request::delete(255, &id).as_bytes()[3], 0xfe);
 }
+
+#[test]
+fn cannot_cancel_once_the_reader_changes_something() {
+    let id = new_id();
+    let mut session = Session::new(Operation::Enroll(id), Variant::LastMatch);
+    let mut event = session.step(None);
+    let mut committed = false;
+    loop {
+        let reply: Option<&[u8]> = match event {
+            Event::Transfer(request) => {
+                committed |= request == Request::commit(0, &id);
+                Some(match request {
+                    r if r == Request::check_duplicate() => &[0x40, 0, 0xff],
+                    _ => &[0x40, 0],
+                })
+            }
+            Event::Done => break,
+            Event::Failed(error) => panic!("{error:?}"),
+            _ => None,
+        };
+        assert_eq!(session.can_cancel(), !committed, "{event:?}");
+        event = session.step(reply);
+    }
+    assert!(committed);
+
+    for operation in [Operation::Clear, Operation::Delete { slot: 0, id }] {
+        let mut session = Session::new(operation, Variant::LastMatch);
+        assert!(session.can_cancel());
+        let mut event = session.step(None);
+        if operation != Operation::Clear {
+            assert!(session.can_cancel());
+            event = session.step(Some(&[0x40, 1]));
+        }
+        assert!(matches!(event, Event::Transfer(_)));
+        assert!(!session.can_cancel());
+    }
+}

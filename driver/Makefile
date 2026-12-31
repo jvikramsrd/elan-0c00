@@ -9,7 +9,18 @@ INSTALL_MOD_PATH ?=
 INSTALL_MOD_DIR ?= updates
 PREFIX ?= /usr/local
 DESTDIR ?=
-RUSTC ?= $(if $(wildcard /usr/bin/rustc),/usr/bin/rustc,rustc)
+# The kernel's Rust libraries can only be read by the very compiler that made
+# them. Its name differs: rustc on most distributions, rustc-1.97 on Ubuntu.
+RUSTC_WANTED := $(shell cat $(KDIR)/include/config/auto.conf $(KDIR)/.config 2>/dev/null | \
+	sed -n 's/^CONFIG_RUSTC_VERSION_TEXT="\(.*\)"$$/\1/p' | head -n 1)
+ifeq ($(origin RUSTC),undefined)
+  RUSTC := $(shell first=; \
+	for rustc in /usr/bin/rustc rustc /usr/bin/rustc-[0-9]* /usr/lib/rust-[0-9]*/bin/rustc /usr/lib/rust/*/bin/rustc; do \
+		command -v "$$rustc" >/dev/null 2>&1 || continue; \
+		[ -n "$$first" ] || first=$$rustc; \
+		if [ "$$($$rustc --version 2>/dev/null)" = "$(RUSTC_WANTED)" ]; then first=$$rustc; break; fi; \
+	done; echo "$${first:-rustc}")
+endif
 SIGN_KEY ?=
 SIGN_CERT ?=
 SIGN_HASH ?= sha256
@@ -22,6 +33,10 @@ endif
 
 KBUILD_ARGS := RUSTC=$(RUSTC) $(if $(LLVM),LLVM=$(LLVM))
 MOD_INSTALL_ARGS := INSTALL_MOD_DIR=$(INSTALL_MOD_DIR) $(if $(INSTALL_MOD_PATH),INSTALL_MOD_PATH=$(INSTALL_MOD_PATH))
+# Without the kernel's own key, which distributions keep, Kbuild cannot sign.
+ifeq ($(wildcard $(KDIR)/certs/signing_key.pem),)
+  MOD_INSTALL_ARGS += CONFIG_MODULE_SIG_ALL=
+endif
 MODROOT := $(INSTALL_MOD_PATH)/lib/modules/$(KRELEASE)
 RUST_SOURCES := $(CURDIR)/elanfp.rs $(CURDIR)/code.rs $(CURDIR)/proto.rs $(CURDIR)/session.rs
 
@@ -32,12 +47,19 @@ all: modules
 check-kdir:
 	@if [ ! -d "$(KDIR)" ]; then \
 		echo "error: kernel build directory '$(KDIR)' not found." >&2; \
-		echo "Set KDIR=/path/to/linux/build or KERNEL=<version>." >&2; \
+		echo "Install the headers of kernel $(KERNEL) from your distribution (see README.md)," >&2; \
+		echo "or set KDIR=/path/to/linux/build or KERNEL=<version>." >&2; \
+		exit 1; \
+	fi
+	@release="$(KRELEASE)"; major=$${release%%.*}; minor=$${release#*.}; minor=$${minor%%[!0-9]*}; \
+	if [ "$$major" -lt 7 ] || { [ "$$major" -eq 7 ] && [ "$$minor" -lt 3 ]; }; then \
+		echo "error: kernel $$release is too old: this driver needs Linux 7.3." >&2; \
 		exit 1; \
 	fi
 	@if ! command -v "$(RUSTC)" >/dev/null 2>&1 && [ ! -x "$(RUSTC)" ]; then \
 		echo "error: Rust compiler '$(RUSTC)' not found." >&2; \
-		echo "Set RUSTC=/path/to/rustc." >&2; \
+		echo "This kernel needs: $(or $(RUSTC_WANTED),unknown)" >&2; \
+		echo "Install it from your distribution or set RUSTC=/path/to/rustc." >&2; \
 		exit 1; \
 	fi
 	@kconfig=""; \
@@ -56,6 +78,16 @@ check-kdir:
 			echo "error: kernel config '$$kconfig' does not have CONFIG_USB=y enabled (required by Rust USB bindings)." >&2; \
 			exit 1; \
 		fi; \
+	fi
+	@if [ ! -e "$(KDIR)/rust/libkernel.rmeta" ]; then \
+		echo "error: '$(KDIR)/rust' has no libkernel.rmeta, the kernel's Rust library." >&2; \
+		echo "Some distributions ship it in a package of its own (Ubuntu: linux-lib-rust-$(KRELEASE))." >&2; \
+		exit 1; \
+	fi
+	@found=$$("$(RUSTC)" --version 2>/dev/null); \
+	if [ -n "$(RUSTC_WANTED)" ] && [ "$$found" != "$(RUSTC_WANTED)" ]; then \
+		echo "warning: this kernel was built with $(RUSTC_WANTED)," >&2; \
+		echo "but $(RUSTC) is $$found. The build will most likely fail." >&2; \
 	fi
 
 modules: check-kdir
@@ -153,7 +185,7 @@ help:
 		'  KERNEL            Target kernel version (default: uname -r)' \
 		'  KDIR              Kernel build tree (default: /lib/modules/$$(KERNEL)/build)' \
 		'  LLVM              Set to 1 for Clang kernels (auto-detected if unset)' \
-		'  RUSTC             Rust compiler (default: /usr/bin/rustc if present)' \
+		'  RUSTC             Rust compiler (default: the one that built the kernel)' \
 		'  INSTALL_MOD_PATH  Staging prefix for modules_install / uninstall' \
 		'  INSTALL_MOD_DIR   Subdirectory under /lib/modules/$$(KERNEL)/ (default: updates)' \
 		'  PREFIX / DESTDIR  Header install prefix (default: /usr/local)' \

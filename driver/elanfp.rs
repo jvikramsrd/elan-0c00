@@ -395,6 +395,11 @@ impl Reader {
         Ok(())
     }
 
+    /// Whether to give up now. A cancel that comes too late has no effect.
+    fn is_cancelled(&self, state: &State) -> bool {
+        self.cancelled.load(Relaxed) && state.session.as_ref().is_none_or(Session::can_cancel)
+    }
+
     /// Runs the operation up to its next event.
     fn next(&self) -> Result<RawEvent> {
         let mut state = self.state.lock();
@@ -421,7 +426,7 @@ impl Reader {
             state.waiting = false;
         }
         loop {
-            if self.cancelled.load(Relaxed) {
+            if self.is_cancelled(state) {
                 return Err(ECANCELED);
             }
             let State {
@@ -453,7 +458,7 @@ impl Reader {
         }
         let mut remaining = c_int::try_from(request.timeout_ms).unwrap_or(c_int::MAX);
         loop {
-            if self.cancelled.load(Relaxed) {
+            if self.is_cancelled(state) {
                 return Err(ECANCELED);
             }
             let slice = remaining.min(REPLY_POLL_MS);
@@ -523,11 +528,18 @@ kernel::sync::global_lock! {
     unsafe(uninit) static READER: Mutex<Option<Arc<Reader>>> = None;
 }
 
-#[vtable]
-impl MiscDevice for Reader {
-    type Ptr = Arc<Reader>;
+/// The file `/dev/elanfp`. Each open file holds the `Reader` that was there
+/// when it was opened.
+struct Node;
 
-    fn open(_file: &File, _misc: &MiscDeviceRegistration<Self>) -> Result<Arc<Self>> {
+#[vtable]
+impl MiscDevice for Node {
+    #[cfg(not(linux_7_4))]
+    type Ptr = Arc<Reader>;
+    #[cfg(linux_7_4)]
+    type File = Arc<Reader>;
+
+    fn open(_file: &File, _misc: &MiscDeviceRegistration<Self>) -> Result<Arc<Reader>> {
         let reader = READER.lock().as_ref().cloned().ok_or(ENODEV)?;
         if reader.in_use.xchg(true, Full) {
             return Err(EBUSY);
@@ -536,12 +548,12 @@ impl MiscDevice for Reader {
     }
 
     /// Also called when the program crashes or is killed.
-    fn release(reader: Arc<Self>, _file: &File) {
+    fn release(reader: Arc<Reader>, _file: &File) {
         reader.end(&mut reader.state.lock());
         reader.in_use.store(false, Release);
     }
 
-    fn ioctl(reader: ArcBorrow<'_, Self>, _file: &File, cmd: u32, arg: usize) -> Result<isize> {
+    fn ioctl(reader: ArcBorrow<'_, Reader>, _file: &File, cmd: u32, arg: usize) -> Result<isize> {
         let user = |len| UserSlice::new(UserPtr::from_addr(arg), len);
         match cmd {
             IOC_INFO => user(size_of::<Info>()).writer().write(&Info {
@@ -600,7 +612,7 @@ impl Drop for Published {
 struct ElanFp {
     // Dropped in this order: first nobody can open the file any more.
     #[pin]
-    _misc: MiscDeviceRegistration<Reader>,
+    _misc: MiscDeviceRegistration<Node>,
     reader: Published,
 }
 
@@ -642,7 +654,15 @@ impl usb::Driver for ElanFp {
                 }
                 Published::new(Reader::new(device, product)?)?
             },
-            _misc <- MiscDeviceRegistration::register(MiscDeviceOptions { name: c"elanfp" }),
+            _misc <- {
+                let options = MiscDeviceOptions { name: c"elanfp" };
+                #[cfg(not(linux_7_4))]
+                let file = MiscDeviceRegistration::register(options);
+                // SAFETY: It is part of the driver's data, which is always dropped.
+                #[cfg(linux_7_4)]
+                let file = unsafe { MiscDeviceRegistration::register(options, Node) };
+                file
+            },
         })
         .pin_chain(move |this| {
             let dev: &device::Device<Core<'_>> = interface.as_ref();

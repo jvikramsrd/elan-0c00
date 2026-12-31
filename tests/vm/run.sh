@@ -12,6 +12,8 @@
 # and swap.img; make-root.sh makes both.
 # VM_KERNEL_OPTIONS adds kernel options, for example memory checks:
 # VM_KERNEL_OPTIONS="slab_debug=FZPU page_poison=1 kfence.sample_interval=1"
+# On a slow computer, elanfp_test.slow=5 there gives the tests five times as long;
+# raise VM_TIMEOUT too.
 set -eu
 dir=$(realpath "$1"); library=$(realpath "$2"); what=$3
 here=$(cd "$(dirname "$0")" && pwd)

@@ -19,17 +19,18 @@ outside, as a fake one could report any match.
 The protocol code does no I/O and has no unsafe code. The USB transfers use
 the C bindings, as there is no safe Rust wrapper for them yet.
 ---
- Documentation/ABI/testing/dev-elanfp |  43 ++
- MAINTAINERS                          |   8 +
- drivers/usb/misc/Kconfig             |  13 +
- drivers/usb/misc/Makefile            |   1 +
- drivers/usb/misc/elanfp/Makefile     |   2 +
- drivers/usb/misc/elanfp/code.rs      |  48 +++
- drivers/usb/misc/elanfp/elanfp.rs    | 695 +++++++++++++++++++++++++++++++++++++
- drivers/usb/misc/elanfp/proto.rs     | 290 +++++++++++++++
- drivers/usb/misc/elanfp/session.rs   | 455 ++++++++++++++++++++++++
- include/uapi/linux/elanfp.h          |  98 +++++
- 10 files changed, 1653 insertions(+)
+ Documentation/ABI/testing/dev-elanfp               |  47 ++
+ Documentation/userspace-api/ioctl/ioctl-number.rst |   2 +
+ MAINTAINERS                                        |   8 +
+ drivers/usb/misc/Kconfig                           |  13 +
+ drivers/usb/misc/Makefile                          |   1 +
+ drivers/usb/misc/elanfp/Makefile                   |   2 +
+ drivers/usb/misc/elanfp/code.rs                    |  48 ++
+ drivers/usb/misc/elanfp/elanfp.rs                  | 708 +++++++++++++++++++++
+ drivers/usb/misc/elanfp/proto.rs                   | 290 +++++++++
+ drivers/usb/misc/elanfp/session.rs                 | 470 ++++++++++++++
+ include/uapi/linux/elanfp.h                        | 102 +++
+ 11 files changed, 1691 insertions(+)
  create mode 100644 Documentation/ABI/testing/dev-elanfp
  create mode 100644 drivers/usb/misc/elanfp/Makefile
  create mode 100644 drivers/usb/misc/elanfp/code.rs
@@ -40,10 +41,10 @@ the C bindings, as there is no safe Rust wrapper for them yet.
 
 diff --git a/Documentation/ABI/testing/dev-elanfp b/Documentation/ABI/testing/dev-elanfp
 new file mode 100644
-index 0000000..e007584
+index 0000000..bd99368
 --- /dev/null
 +++ b/Documentation/ABI/testing/dev-elanfp
-@@ -0,0 +1,43 @@
+@@ -0,0 +1,47 @@
 +What:		/dev/elanfp
 +Date:		December 2026
 +KernelVersion:	7.3
@@ -80,15 +81,32 @@ index 0000000..e007584
 +		  Advances the running operation until the next event
 +		  (ELANFP_EVENT_TOUCH, BAD_TOUCH, STAGE, MATCH, NO_MATCH,
 +		  PRINT, ENROLLED, DONE, or FAILED). Returns -ECANCELED after
-+		  ELANFP_IOC_CANCEL, -ENODEV on unplug, or -ERESTARTSYS if
-+		  interrupted by a signal while waiting for a finger.
++		  ELANFP_IOC_CANCEL and -ENODEV on unplug. A signal interrupts
++		  the wait for a finger with -EINTR, or restarts the call if
++		  the handler was installed with SA_RESTART; the wait goes on
++		  when the call is repeated.
 +
 +		ELANFP_IOC_CANCEL (_IO(0xE7, 3))
 +		  Requests cancellation of the active operation. May be called
-+		  from another thread while ELANFP_IOC_NEXT is blocking.
++		  from another thread while ELANFP_IOC_NEXT is blocking. Has no
++		  effect once the reader has been told to store or erase a
++		  print; the operation then runs to its end.
 +Users:		fprintd / libfprint (optional elanmoc2 driver)
+diff --git a/Documentation/userspace-api/ioctl/ioctl-number.rst b/Documentation/userspace-api/ioctl/ioctl-number.rst
+index 2fc5309..63d70e7 100644
+--- a/Documentation/userspace-api/ioctl/ioctl-number.rst
++++ b/Documentation/userspace-api/ioctl/ioctl-number.rst
+@@ -399,6 +399,8 @@ Code  Seq#    Include File                                             Comments
+ 0xDD  00-3F                                                            ZFCP device driver see drivers/s390/scsi/
+                                                                        <mailto:aherrman@de.ibm.com>
+ 0xE5  00-3F  linux/fuse.h
++0xE7  00-0F  uapi/linux/elanfp.h                                     ELAN match-on-chip fingerprint reader
++                                                                     <mailto:jvikramsrd@gmail.com>
+ 0xEC  00-01  drivers/platform/chrome/cros_ec_dev.h                     ChromeOS EC driver
+ 0xEE  00-09  uapi/linux/pfrut.h                                        Platform Firmware Runtime Update and Telemetry
+ 0xF3  00-3F  drivers/usb/misc/sisusbvga/sisusb.h                       sisfb (in development)
 diff --git a/MAINTAINERS b/MAINTAINERS
-index 782389b..8e22164 100644
+index 782389b..275c7d7 100644
 --- a/MAINTAINERS
 +++ b/MAINTAINERS
 @@ -9572,6 +9572,14 @@ L:	linux-fbdev@vger.kernel.org
@@ -107,7 +125,7 @@ index 782389b..8e22164 100644
  M:	Max Staudt <max@enpas.org>
  L:	linux-can@vger.kernel.org
 diff --git a/drivers/usb/misc/Kconfig b/drivers/usb/misc/Kconfig
-index 91b62ac..ddeffa3 100644
+index 91b62ac..a3f9a43 100644
 --- a/drivers/usb/misc/Kconfig
 +++ b/drivers/usb/misc/Kconfig
 @@ -359,3 +359,16 @@ config USB_ONBOARD_DEV_USB5744
@@ -200,10 +218,10 @@ index 0000000..908eaba
 +}
 diff --git a/drivers/usb/misc/elanfp/elanfp.rs b/drivers/usb/misc/elanfp/elanfp.rs
 new file mode 100644
-index 0000000..e607212
+index 0000000..cc023ff
 --- /dev/null
 +++ b/drivers/usb/misc/elanfp/elanfp.rs
-@@ -0,0 +1,695 @@
+@@ -0,0 +1,708 @@
 +// SPDX-License-Identifier: LGPL-2.1+
 +//! Kernel driver for ELAN match-on-chip fingerprint readers (04f3:0c00 family).
 +//!
@@ -601,6 +619,11 @@ index 0000000..e607212
 +        Ok(())
 +    }
 +
++    /// Whether to give up now. A cancel that comes too late has no effect.
++    fn is_cancelled(&self, state: &State) -> bool {
++        self.cancelled.load(Relaxed) && state.session.as_ref().is_none_or(Session::can_cancel)
++    }
++
 +    /// Runs the operation up to its next event.
 +    fn next(&self) -> Result<RawEvent> {
 +        let mut state = self.state.lock();
@@ -627,7 +650,7 @@ index 0000000..e607212
 +            state.waiting = false;
 +        }
 +        loop {
-+            if self.cancelled.load(Relaxed) {
++            if self.is_cancelled(state) {
 +                return Err(ECANCELED);
 +            }
 +            let State {
@@ -659,7 +682,7 @@ index 0000000..e607212
 +        }
 +        let mut remaining = c_int::try_from(request.timeout_ms).unwrap_or(c_int::MAX);
 +        loop {
-+            if self.cancelled.load(Relaxed) {
++            if self.is_cancelled(state) {
 +                return Err(ECANCELED);
 +            }
 +            let slice = remaining.min(REPLY_POLL_MS);
@@ -729,11 +752,15 @@ index 0000000..e607212
 +    unsafe(uninit) static READER: Mutex<Option<Arc<Reader>>> = None;
 +}
 +
++/// The file `/dev/elanfp`. Each open file holds the `Reader` that was there
++/// when it was opened.
++struct Node;
++
 +#[vtable]
-+impl MiscDevice for Reader {
++impl MiscDevice for Node {
 +    type Ptr = Arc<Reader>;
 +
-+    fn open(_file: &File, _misc: &MiscDeviceRegistration<Self>) -> Result<Arc<Self>> {
++    fn open(_file: &File, _misc: &MiscDeviceRegistration<Self>) -> Result<Arc<Reader>> {
 +        let reader = READER.lock().as_ref().cloned().ok_or(ENODEV)?;
 +        if reader.in_use.xchg(true, Full) {
 +            return Err(EBUSY);
@@ -742,12 +769,12 @@ index 0000000..e607212
 +    }
 +
 +    /// Also called when the program crashes or is killed.
-+    fn release(reader: Arc<Self>, _file: &File) {
++    fn release(reader: Arc<Reader>, _file: &File) {
 +        reader.end(&mut reader.state.lock());
 +        reader.in_use.store(false, Release);
 +    }
 +
-+    fn ioctl(reader: ArcBorrow<'_, Self>, _file: &File, cmd: u32, arg: usize) -> Result<isize> {
++    fn ioctl(reader: ArcBorrow<'_, Reader>, _file: &File, cmd: u32, arg: usize) -> Result<isize> {
 +        let user = |len| UserSlice::new(UserPtr::from_addr(arg), len);
 +        match cmd {
 +            IOC_INFO => user(size_of::<Info>()).writer().write(&Info {
@@ -806,7 +833,7 @@ index 0000000..e607212
 +struct ElanFp {
 +    // Dropped in this order: first nobody can open the file any more.
 +    #[pin]
-+    _misc: MiscDeviceRegistration<Reader>,
++    _misc: MiscDeviceRegistration<Node>,
 +    reader: Published,
 +}
 +
@@ -848,7 +875,11 @@ index 0000000..e607212
 +                }
 +                Published::new(Reader::new(device, product)?)?
 +            },
-+            _misc <- MiscDeviceRegistration::register(MiscDeviceOptions { name: c"elanfp" }),
++            _misc <- {
++                let options = MiscDeviceOptions { name: c"elanfp" };
++                let file = MiscDeviceRegistration::register(options);
++                file
++            },
 +        })
 +        .pin_chain(move |this| {
 +            let dev: &device::Device<Core<'_>> = interface.as_ref();
@@ -1197,10 +1228,10 @@ index 0000000..561ba8b
 +}
 diff --git a/drivers/usb/misc/elanfp/session.rs b/drivers/usb/misc/elanfp/session.rs
 new file mode 100644
-index 0000000..ccc576e
+index 0000000..2d8acec
 --- /dev/null
 +++ b/drivers/usb/misc/elanfp/session.rs
-@@ -0,0 +1,455 @@
+@@ -0,0 +1,470 @@
 +// SPDX-License-Identifier: LGPL-2.1+
 +//! Operations as state machines.
 +
@@ -1355,6 +1386,21 @@ index 0000000..ccc576e
 +            empty_replies: 0,
 +            stage: 0,
 +            bad_touches: 0,
++        }
++    }
++
++    /// Whether the operation can still be given up. Once the reader has been told
++    /// to store or erase something, it does so whatever happens here, and the
++    /// caller must hear about it.
++    pub fn can_cancel(&self) -> bool {
++        match self.state {
++            State::Commit { .. }
++            | State::Delete { .. }
++            | State::CountAfterDelete { .. }
++            | State::Wiped
++            | State::CountAfterWipe => false,
++            State::Finishing => !matches!(self.operation, Operation::Enroll(_)),
++            _ => true,
 +        }
 +    }
 +
@@ -1658,10 +1704,10 @@ index 0000000..ccc576e
 +}
 diff --git a/include/uapi/linux/elanfp.h b/include/uapi/linux/elanfp.h
 new file mode 100644
-index 0000000..9baad5f
+index 0000000..919c71b
 --- /dev/null
 +++ b/include/uapi/linux/elanfp.h
-@@ -0,0 +1,98 @@
+@@ -0,0 +1,102 @@
 +/* SPDX-License-Identifier: LGPL-2.1+ WITH Linux-syscall-note */
 +/*
 + * /dev/elanfp: ELAN match-on-chip fingerprint reader
@@ -1756,7 +1802,11 @@ index 0000000..9baad5f
 +#define ELANFP_IOC_START _IOW(0xE7, 1, struct elanfp_start)
 +/* Waits. Fails with ECANCELED after a cancel, ENODEV after an unplug. */
 +#define ELANFP_IOC_NEXT _IOR(0xE7, 2, struct elanfp_event)
-+/* May be called while another thread is in ELANFP_IOC_NEXT. */
++/*
++ * May be called while another thread is in ELANFP_IOC_NEXT. Has no effect once
++ * the reader has been told to store or erase a print: the operation then ends
++ * as usual, so that no change goes unnoticed.
++ */
 +#define ELANFP_IOC_CANCEL _IO(0xE7, 3)
 +
 +#endif /* _UAPI_LINUX_ELANFP_H */

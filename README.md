@@ -49,9 +49,28 @@ You need:
 - Linux 7.3 kernel build tree or headers with `CONFIG_RUST=y` and `CONFIG_USB=y`
   (kernels older than 7.3 lack safe `miscdevice` unload handling via `.owner`,
   and Linux 7.4 changes the Rust `MiscDevice` API).
-- Matching `rustc` and C toolchain (`gcc`, or `clang` with `LLVM=1` — the
-  Makefile auto-detects `CONFIG_CC_IS_CLANG=y`).
+- The very `rustc` that built the kernel, and its C toolchain (`gcc`, or `clang`
+  with `LLVM=1` — the Makefile auto-detects `CONFIG_CC_IS_CLANG=y`). It also
+  finds a `rustc` with a version in its name, and says which one is needed if
+  none fits. A `rustc` from rustup does not work with a distribution's kernel.
 - GNU `make` and `kmod` (`modprobe`, `rmmod`, `depmod`).
+
+It does not matter which distribution you use, only what its kernel offers. This
+says whether yours will do:
+
+    uname -r                                                       # 7.3.something
+    grep -E '^CONFIG_(RUST|USB)=' /lib/modules/$(uname -r)/build/.config   # both =y
+    ls /lib/modules/$(uname -r)/build/rust/libkernel.rmeta         # exists
+
+`make` checks the same and says what is missing. On Ubuntu 26.10, for example,
+that is:
+
+    sudo apt install make gcc linux-headers-$(uname -r) linux-lib-rust-$(uname -r) rustc-1.97
+
+If your kernel was built without Rust, there is no way to load this driver into
+it. Use a kernel that has it, or build one. The optional `fprintd` part also
+needs systemd. Systems that keep `/usr` read-only, such as Fedora Silverblue and
+NixOS, need the module built into their image instead.
 
 ## Build and install (out-of-tree Kbuild)
 
@@ -86,7 +105,9 @@ Convenience wrappers (still pure Kbuild, no DKMS, no package managers):
     sudo ./install.sh          # kernel module + SELinux policy (if SELinux is enabled)
     sudo ./uninstall.sh        # undo everything installed by install.sh
 
-Rebuild and reinstall whenever you upgrade your kernel.
+Rebuild and reinstall whenever you upgrade your kernel. If you installed an
+earlier version, which used DKMS, `install.sh` and `uninstall.sh` take it out of
+DKMS; you can then delete what is left of it, `/usr/src/elanfp-*`.
 
 - **Adding the first finger erases all fingers stored on an `0c00`**, including
   those enrolled from Windows.

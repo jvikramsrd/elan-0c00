@@ -4,6 +4,9 @@
 exec > /dev/ttyS1 2>&1
 cd /mnt/tests || exit 1
 result=0
+# How much more time everything gets, see run.sh
+slow=$(sed -n 's/.*elanfp_test\.slow=\([0-9]*\).*/\1/p' /proc/cmdline)
+export VM_SLOW=${slow:-1}
 # Runs a test. If it takes too long, shows where it and the kernel are stuck.
 run() {
   echo "=== $1"
@@ -13,7 +16,7 @@ run() {
   child=$!
   while kill -0 $child 2>/dev/null; do
     sleep 0.2
-    if ((SECONDS - begin > ${LIMIT:-60})); then
+    if ((SECONDS - begin > ${LIMIT:-60} * VM_SLOW)); then
       echo "--- HANGS"
       for task in /proc/[0-9]*/task/*; do
         grep -qE "^(python3|fprintd|vhci|usb)" "$task/comm" || continue
@@ -69,8 +72,8 @@ prepare() {
   modules=/lib/modules/$(uname -r)
   cp -r mark-external /run/
   make -s -C "$modules/build" M=/run/mark-external modules >/dev/null
-  cp /run/mark-external/mark_external.ko "$modules/extra/"
-  restorecon -F "$modules/extra/mark_external.ko"
+  cp /run/mark-external/mark_external.ko "$modules/updates/"
+  restorecon -F "$modules/updates/mark_external.ko"
   depmod
 }
 

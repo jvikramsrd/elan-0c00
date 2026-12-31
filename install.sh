@@ -101,7 +101,8 @@ tmpdir=$(mktemp -d)
 cleanup() {
   rm -rf "$tmpdir"
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+trap 'exit 130' INT TERM
 
 find_system_libfprint() {
   for daemon in /usr/libexec/fprintd /usr/lib/fprintd/fprintd /usr/lib64/fprintd/fprintd /usr/sbin/fprintd; do
@@ -122,6 +123,11 @@ find_system_libfprint() {
 }
 
 install_fprintd() {
+  # Only a systemd drop-in can give fprintd, and only it, another libfprint.
+  [ -d /run/systemd/system ] || {
+    echo "The fprintd override needs systemd. The driver itself works without it." >&2
+    exit 1
+  }
   system_lib=$(find_system_libfprint) || {
     echo "Could not find the system libfprint-2.so.2: install fprintd / libfprint first" >&2
     exit 1
@@ -138,9 +144,7 @@ install_fprintd() {
   esac
   installed_lib=$install_dir/libfprint-2.so.2.0.0
 
-  if command -v systemctl >/dev/null 2>&1; then
-    systemctl stop fprintd.service 2>/dev/null || true
-  fi
+  systemctl stop fprintd.service 2>/dev/null || true
   install -D -m 755 "$library" "$installed_lib"
   awk -v src="$installed_lib" -v dst="$system_lib" '
     /^BindReadOnlyPaths=/ { print "BindReadOnlyPaths=" src ":" dst; next }
@@ -150,9 +154,7 @@ install_fprintd() {
   if selinuxenabled 2>/dev/null && command -v restorecon >/dev/null 2>&1; then
     restorecon -RF "$install_dir" /etc/systemd/system/fprintd.service.d
   fi
-  if command -v systemctl >/dev/null 2>&1; then
-    systemctl daemon-reload
-  fi
+  systemctl daemon-reload
 }
 
 # SELinux policy goes in before the driver so /dev/elanfp receives
@@ -184,19 +186,30 @@ if [ -n "${KDIR:-}" ] && [ -r "$KDIR/include/config/kernel.release" ]; then
   target_kernel=$(cat "$KDIR/include/config/kernel.release")
 fi
 
-old_in_use=
-if [ "$target_kernel" = "$(uname -r)" ] && [ -z "${INSTALL_MOD_PATH:-}" ]; then
-  rmmod elanfp 2>/dev/null || true
-  [ ! -d /sys/module/elanfp ] || old_in_use=1
-fi
-
 echo "Building and installing elanfp kernel module via Kbuild..."
 make -C "$tmpdir/driver" install
+
+# Earlier versions of this script used DKMS, which would go on building the old
+# driver for every new kernel.
+if [ -z "${INSTALL_MOD_PATH:-}" ] && command -v dkms >/dev/null 2>&1; then
+  for old in /var/lib/dkms/elanfp/[0-9]*; do
+    [ ! -d "$old" ] || dkms remove "elanfp/${old##*/}" --all
+  done
+fi
 
 if [ "$target_kernel" != "$(uname -r)" ] || [ -n "${INSTALL_MOD_PATH:-}" ]; then
   echo "Done. Installed elanfp for kernel $target_kernel."
   exit 0
 fi
+
+# Only now, so that a failed build leaves the old driver at work. fprintd may
+# have come back during the build.
+if [ "$mode" != "kernel" ]; then
+  systemctl stop fprintd.service 2>/dev/null || true
+fi
+old_in_use=
+rmmod elanfp 2>/dev/null || true
+[ ! -d /sys/module/elanfp ] || old_in_use=1
 
 modprobe elanfp || {
   echo "The driver was built and installed, but could not be loaded." >&2

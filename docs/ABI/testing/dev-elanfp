@@ -34,10 +34,14 @@ Description:
 		  Advances the running operation until the next event
 		  (ELANFP_EVENT_TOUCH, BAD_TOUCH, STAGE, MATCH, NO_MATCH,
 		  PRINT, ENROLLED, DONE, or FAILED). Returns -ECANCELED after
-		  ELANFP_IOC_CANCEL, -ENODEV on unplug, or -ERESTARTSYS if
-		  interrupted by a signal while waiting for a finger.
+		  ELANFP_IOC_CANCEL and -ENODEV on unplug. A signal interrupts
+		  the wait for a finger with -EINTR, or restarts the call if
+		  the handler was installed with SA_RESTART; the wait goes on
+		  when the call is repeated.
 
 		ELANFP_IOC_CANCEL (_IO(0xE7, 3))
 		  Requests cancellation of the active operation. May be called
-		  from another thread while ELANFP_IOC_NEXT is blocking.
+		  from another thread while ELANFP_IOC_NEXT is blocking. Has no
+		  effect once the reader has been told to store or erase a
+		  print; the operation then runs to its end.
 Users:		fprintd / libfprint (optional elanmoc2 driver)

@@ -25,6 +25,15 @@ commit
 
 mkdir -p drivers/usb/misc/elanfp include/uapi/linux Documentation/ABI/testing
 for file in elanfp code proto session; do cp "$here/driver/$file.rs" drivers/usb/misc/elanfp/; done
+# The kernel's own copy only has the lines for its own version.
+version=$(awk '/^VERSION =/ { v = $3 } /^PATCHLEVEL =/ { print v * 1000 + $3; exit }' "$linux/Makefile")
+awk -v new="$([ "$version" -ge 7004 ] && echo 1 || echo 0)" '
+  /^ *#\[cfg\(not\(linux_7_4\)\)\]$/ { if (new) getline; next }
+  /^ *#\[cfg\(linux_7_4\)\]$/ { if (!new) { getline }; next }
+  /SAFETY: It is part of the driver/ && !new { next }
+  { print }
+' "$here/driver/elanfp.rs" > drivers/usb/misc/elanfp/elanfp.rs
+if grep -n linux_7_4 drivers/usb/misc/elanfp/elanfp.rs; then exit 1; fi
 cp "$here/driver/elanfp.h" include/uapi/linux/
 cp "$here/docs/ABI/testing/dev-elanfp" Documentation/ABI/testing/
 printf '# SPDX-License-Identifier: LGPL-2.1+\nobj-$(CONFIG_USB_ELANFP) += elanfp.o\n' > drivers/usb/misc/elanfp/Makefile
